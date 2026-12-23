@@ -1,0 +1,43 @@
+# web3_boosters — multi-tenant iGaming Promo/Boosters engine (in progress)
+
+Portfolio project proving Go + distributed-backend correctness for web3/iGaming promotional platforms (Playson Boosters / Block Labs multi-tenant player platforms). Play-money / synthetic provider simulator only; no Solidity, no real-money endpoint.
+
+Full functional specification and invariant list: `cases/web3_boosters/CASE.md` in the `nanobot-1` workspace.
+
+## Implemented so far
+
+- **Step 0 — bootstrap:** Go module, Dockerfile, Docker Compose (PostgreSQL, NATS with JetStream, ClickHouse, server health endpoint), Makefile.
+- **Step 1 — ledger core:** integer minor-unit money (`internal/money`), double-entry validation, invariants I1/I2/I8 checks (`internal/ledger`), transactional outbox envelope (`internal/outbox`), in-memory transactional store for tests (`internal/ledger/memory`), PostgreSQL `FOR UPDATE` store + schema (`internal/ledger/postgres`, `deployments/postgres/001_init.sql`).
+
+## Invariants under test
+
+| ID | Invariant | Test |
+|---|---|---|
+| I1 | Σ postings = 0 per tenant+currency | `TestPostConservationSolvencyAndOutbox`, `TestPostConcurrentDuplicateDelivery` |
+| I2 | No negative balances; bonus cannot cash out | `TestPostInsufficientFundsRollsBackAtomically`, `TestValidateTransactionRejectsInvalidInputs/bonus_cash-out` |
+| I3 | Exactly-once settlement under duplicate / concurrent delivery | `TestPostIdempotency`, `TestPostConcurrentDuplicateDelivery` |
+| I6 | Tenant isolation | `TestPostCrossTenantAccountRejected` |
+| I8 | Outbox event committed with postings | `TestPostConservationSolvencyAndOutbox` |
+
+## Quickstart
+
+```sh
+make up          # PostgreSQL :5439, NATS :4222/:8222, ClickHouse :8123, server :8080
+make test        # go test ./... -race -count=1
+make build       # go build ./...
+curl localhost:8080/healthz
+curl localhost:8080/readyz
+```
+
+## Architecture
+
+```mermaid
+flowchart LR
+    P[Provider / k6 simulator] -->|gRPC + REST| API[Boosters API]
+    API --> TX[(PostgreSQL: accounts, postings, idempotency, outbox)]
+    TX -->|outbox relay| N[NATS JetStream]
+    N --> SINK[ClickHouse sink] --> CH[(ClickHouse: RTP, uplift, burn)]
+    CH --> REC[Reconciliation worker] --> TX
+```
+
+Next: Step 2 (catalog, campaigns, grant state machine).
