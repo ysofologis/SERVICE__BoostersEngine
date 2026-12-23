@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/ysofologis/web3_boosters/internal/eval"
 	"github.com/ysofologis/web3_boosters/internal/grant"
 	"github.com/ysofologis/web3_boosters/internal/ledger"
+	"github.com/ysofologis/web3_boosters/internal/observability"
 	"github.com/ysofologis/web3_boosters/internal/security"
 	"github.com/ysofologis/web3_boosters/internal/settlement"
 	"github.com/ysofologis/web3_boosters/internal/storage"
@@ -43,7 +45,11 @@ func (s *Server) AuthInterceptor() func(context.Context, any, *grpc.UnaryServerI
 		if err := s.Limiter.Allow(id); err != nil {
 			return nil, err
 		}
-		return handler(tenant.WithID(ctx, id), req)
+		ctx = tenant.WithID(ctx, id)
+		if tp := first(md.Get("traceparent")); tp != "" {
+			ctx = observability.WithTraceparent(ctx, tp)
+		}
+		return handler(ctx, req)
 	}
 }
 
@@ -60,7 +66,11 @@ func (s *Server) RESTMiddleware(next http.Handler) http.Handler {
 			writeHTTPError(w, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(tenant.WithID(r.Context(), id)))
+		ctx := tenant.WithID(r.Context(), id)
+		if tp := r.Header.Get("Traceparent"); tp != "" {
+			ctx = observability.WithTraceparent(ctx, tp)
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -85,6 +95,8 @@ type Server struct {
 	Auth       *security.Authenticator
 	Limiter    *security.Limiter
 	Audit      *security.AuditLogger
+	Metrics    *observability.Metrics
+	Tracer     *observability.Tracer
 }
 
 // SettleRound ingests a round and returns the decision trace or a replay.
@@ -92,8 +104,12 @@ func (s *Server) SettleRound(ctx context.Context, req *boostersv1.SettleRoundReq
 	if err := tenant.Require(ctx, req.GetTenantId()); err != nil {
 		return nil, err
 	}
+	started := time.Now()
+	span, _ := s.Tracer.Start(ctx, observability.TraceparentFromContext(ctx),
+		"settle_round", req.GetTenantId())
 	occurredAt, err := parseTime(req.GetOccurredAt())
 	if err != nil {
+		s.recordSettle(req.GetTenantId(), "invalid_argument", time.Since(started), 0, span)
 		return nil, status.Errorf(codes.InvalidArgument, "occurred_at: %v", err)
 	}
 	res, err := s.Settlement.SettleRound(ctx, settlement.Input{
@@ -113,8 +129,14 @@ func (s *Server) SettleRound(ctx context.Context, req *boostersv1.SettleRoundReq
 		},
 	})
 	if err != nil {
+		s.recordSettle(req.GetTenantId(), "error", time.Since(started), 0, span)
 		return nil, toStatus(err)
 	}
+	outcome := "committed"
+	if res.Replayed {
+		outcome = "replayed"
+	}
+	s.recordSettle(req.GetTenantId(), outcome, time.Since(started), res.Trace.TotalAdjustmentMinor, span)
 	out := &boostersv1.SettleRoundResponse{
 		TransactionId:        res.TransactionID,
 		TraceHash:            res.Trace.TraceHash,
@@ -375,5 +397,16 @@ func toStatus(err error) error {
 		return status.Error(codes.InvalidArgument, err.Error())
 	default:
 		return status.Error(codes.Internal, err.Error())
+	}
+}
+
+// recordSettle updates metrics and emits a structured span log for one request.
+func (s *Server) recordSettle(tenant, outcome string, d time.Duration, adj int64, span *slog.Logger) {
+	if s.Metrics != nil {
+		s.Metrics.ObserveSettlement(tenant, outcome, d, adj)
+	}
+	if span != nil {
+		span.Info("span_end", "outcome", outcome, "duration_ms", float64(d.Microseconds())/1000,
+			"adjustment_minor", adj)
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/ysofologis/web3_boosters/internal/grant"
 	"github.com/ysofologis/web3_boosters/internal/ledger/memory"
 	"github.com/ysofologis/web3_boosters/internal/ledger/postgres"
+	"github.com/ysofologis/web3_boosters/internal/observability"
 	"github.com/ysofologis/web3_boosters/internal/relay"
 	"github.com/ysofologis/web3_boosters/internal/security"
 	"github.com/ysofologis/web3_boosters/internal/settlement"
@@ -60,6 +61,8 @@ func main() {
 		Auth:       security.NewAuthenticator([]byte(os.Getenv("AUTH_HMAC_KEY"))),
 		Limiter:    security.NewLimiter(envInt("RATE_LIMIT_PER_SEC", 200), envInt("RATE_LIMIT_BURST", 400)),
 		Audit:      security.NewAuditLogger(logger, security.DefaultRedactor()),
+		Metrics:    observability.NewMetrics(),
+		Tracer:     observability.NewTracer(logger),
 	}
 
 	grpcServer := grpc.NewServer(grpc.UnaryInterceptor(svc.AuthInterceptor()))
@@ -81,6 +84,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", svc.RESTMiddleware(svc.RESTHandler()))
+	mux.Handle("GET /metrics", svc.Metrics.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
