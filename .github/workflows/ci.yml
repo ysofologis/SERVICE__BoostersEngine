@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  unit-and-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test ./... -race -count=1
+      - name: Dependency vulnerability scan
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          govulncheck ./...
+
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - run: docker compose -f deployments/docker-compose.yml up -d --wait --build
+      - name: Full suite (PostgreSQL, ClickHouse, NATS JetStream)
+        env:
+          DATABASE_URL: postgres://boosters:boosters_dev_only@localhost:5439/boosters?sslmode=disable
+          CLICKHOUSE_URL: http://127.0.0.1:8123
+          CLICKHOUSE_USER: boosters
+          CLICKHOUSE_PASSWORD: boosters_dev_only
+          NATS_URL: nats://127.0.0.1:4222
+        run: go test ./... -race -count=1
+      - if: always()
+        run: docker compose -f deployments/docker-compose.yml down -v

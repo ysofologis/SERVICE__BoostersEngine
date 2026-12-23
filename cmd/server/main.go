@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/ysofologis/web3_boosters/internal/ledger/memory"
 	"github.com/ysofologis/web3_boosters/internal/ledger/postgres"
 	"github.com/ysofologis/web3_boosters/internal/relay"
+	"github.com/ysofologis/web3_boosters/internal/security"
 	"github.com/ysofologis/web3_boosters/internal/settlement"
 	"github.com/ysofologis/web3_boosters/internal/storage"
 	"google.golang.org/grpc"
@@ -55,10 +57,12 @@ func main() {
 		Catalog:    catalog.NewService(store),
 		Campaign:   campaign.NewService(store),
 		Grant:      grant.NewService(store),
-		Auth:       api.Authenticator{Key: []byte(os.Getenv("AUTH_HMAC_KEY"))},
+		Auth:       security.NewAuthenticator([]byte(os.Getenv("AUTH_HMAC_KEY"))),
+		Limiter:    security.NewLimiter(envInt("RATE_LIMIT_PER_SEC", 200), envInt("RATE_LIMIT_BURST", 400)),
+		Audit:      security.NewAuditLogger(logger, security.DefaultRedactor()),
 	}
 
-	grpcServer := grpc.NewServer(grpc.UnaryInterceptor(svc.Auth.UnaryInterceptor()))
+	grpcServer := grpc.NewServer(grpc.UnaryInterceptor(svc.AuthInterceptor()))
 	boostersv1.RegisterSettlementServiceServer(grpcServer, svc)
 	boostersv1.RegisterCatalogServiceServer(grpcServer, svc)
 	boostersv1.RegisterCampaignServiceServer(grpcServer, svc)
@@ -76,7 +80,7 @@ func main() {
 	}()
 
 	mux := http.NewServeMux()
-	mux.Handle("/v1/", svc.RESTHandler())
+	mux.Handle("/v1/", svc.RESTMiddleware(svc.RESTHandler()))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -141,4 +145,13 @@ func writeJSON(w http.ResponseWriter, code int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(body)
+}
+
+func envInt(key string, fallback int) int {
+	if v := os.Getenv(key); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+	}
+	return fallback
 }

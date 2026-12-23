@@ -117,12 +117,12 @@ Runtime: Go 1.27.5 on host, `go.mod` pinned to `go 1.24`, pgx v5.7.4, `golang.or
 
 **Gate (verified):** live `demo5` run of 5 rounds + 5 duplicate replays gave `booster_reconciliation_drift_minor{tenant="demo5"} 0`, `count_drift 0`, `effective_rtp` stake=5000/returned=2300 and `campaign_burn` reserved=100000/grants=1; full unit + PG + ClickHouse + NATS suite green under `-race`.
 
-### Step 6 — Multi-tenancy and application security
+### Step 6 — Multi-tenancy and application security **(implemented)**
 
 **Deliverables**
 - Tenant context propagation into every repository query; JWT claim vs `X-Tenant-ID` enforcement; per-tenant rate limiting; audit log; PII redaction in event payloads; dependency scan in CI.
 
-**Gate:** I6 cross-tenant suite (read, mutate, grant, trace, ledger, analytics) + NR-07 checklist.
+**Gate (verified):** `TestTenantIsolationAndOutboxPIIRedaction`, `TestCrossTenantRPCIsolation`, `TestRESTAuthTenantClaimAndRateLimit`; live run with `AUTH_HMAC_KEY` set returned 403 on tenant-claim mismatch, 0 raw player IDs in PG outbox, pseudonymised `player_id` in ClickHouse, zero drift; `govulncheck@v1.11.0 ./...` reports 0 reachable vulnerabilities after upgrading to Go 1.26 / patched deps.
 
 ### Step 7 — Observability, load, chaos, and proof package
 

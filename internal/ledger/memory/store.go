@@ -14,6 +14,7 @@ import (
 	"github.com/ysofologis/web3_boosters/internal/domain"
 	"github.com/ysofologis/web3_boosters/internal/ledger"
 	"github.com/ysofologis/web3_boosters/internal/outbox"
+	"github.com/ysofologis/web3_boosters/internal/security"
 	"github.com/ysofologis/web3_boosters/internal/storage"
 )
 
@@ -286,7 +287,11 @@ func (t *tx) InsertOutboxEvent(_ context.Context, ev outbox.Event) error {
 	if err := ev.Validate(); err != nil {
 		return err
 	}
-	t.events = append(t.events, ev)
+	redacted, err := security.DefaultRedactor().RedactEvent(ev)
+	if err != nil {
+		return err
+	}
+	t.events = append(t.events, redacted)
 	return nil
 }
 

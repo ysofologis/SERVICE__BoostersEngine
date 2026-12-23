@@ -12,6 +12,7 @@ Full functional specification and invariant list: `cases/web3_boosters/CASE.md` 
 - **Step 3 — evaluation engine:** pure deterministic `eval.Evaluate` (`internal/eval`) for the five booster types, integer basis-point math, priority/stacking, eligibility, responsible-gambling pre-checks, cap clamping and SHA-256 decision traces; golden fixtures + 50-run shuffle determinism test.
 - **Step 4 — settlement API + outbox relay:** generated gRPC services (`api/proto/boosters/v1`, `gen/boosters/v1`), thin REST JSON adapter (`internal/api`), HMAC tenant authentication, atomic `SettleRound` (`internal/settlement`), `decision_traces` table (`003_settlement.sql`, `004_fix_postings_index.sql`), JetStream outbox relay (`internal/relay`) and synthetic provider simulator (`cmd/simulator`).
 - **Step 5 — ClickHouse projections + reconciliation:** HTTP JSONEachRow writer (`internal/sink`), JetStream `BOOSTERS`/`CLICKHOUSE_SINK` consumer, `deployments/clickhouse/001_init.sql` (ReplacingMergeTree tables + `effective_rtp`, `campaign_burn`, `skip_reason_distribution` materialized views), PG-vs-CH drift checker and Prometheus gauges (`internal/reconcile`), `cmd/sink` service on `:8081`.
+- **Step 6 — multi-tenancy & security:** HS256 JWT tenant authentication + `X-Tenant-ID` claim match (`internal/security`), tenant context propagation (`internal/tenant`), per-tenant token-bucket rate limiting, structured audit logging, deterministic PII redaction at the outbox boundary, CI dependency scanning (`.github/workflows/ci.yml`), `docs/security.md`. Go baseline raised to 1.26 for patched dependencies.
 
 ## Invariants under test
 
@@ -51,4 +52,4 @@ flowchart LR
     CH --> REC[Reconciliation worker] --> TX
 ```
 
-Next: Step 6 (multi-tenancy hardening and application security).
+Next: Step 7 (observability, load, chaos and proof package).

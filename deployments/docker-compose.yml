@@ -64,6 +64,10 @@ services:
       GRPC_ADDR: ":9090"
       NATS_URL: "nats://nats:4222"
       RELAY_INTERVAL: "200ms"
+      AUTH_HMAC_KEY: "${AUTH_HMAC_KEY:-}"
+      PII_HASH_KEY: "${PII_HASH_KEY:-}"
+      RATE_LIMIT_PER_SEC: "${RATE_LIMIT_PER_SEC:-200}"
+      RATE_LIMIT_BURST: "${RATE_LIMIT_BURST:-400}"
     command: ["/usr/local/bin/server"]
     ports:
       - "8080:8080"

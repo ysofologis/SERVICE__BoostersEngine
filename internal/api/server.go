@@ -1,17 +1,13 @@
-// Package api exposes the Step 4 gRPC services and a thin REST JSON adapter
-// sharing the same service implementations.
+// Server implements all four generated gRPC service interfaces and the REST
+// JSON adapter, enforcing tenant isolation, rate limits and audit logging.
 package api
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	boostersv1 "github.com/ysofologis/web3_boosters/gen/boosters/v1"
@@ -21,74 +17,58 @@ import (
 	"github.com/ysofologis/web3_boosters/internal/eval"
 	"github.com/ysofologis/web3_boosters/internal/grant"
 	"github.com/ysofologis/web3_boosters/internal/ledger"
+	"github.com/ysofologis/web3_boosters/internal/security"
 	"github.com/ysofologis/web3_boosters/internal/settlement"
 	"github.com/ysofologis/web3_boosters/internal/storage"
+	"github.com/ysofologis/web3_boosters/internal/tenant"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
-// Authenticator verifies that the x-tenant-id header matches the tenant claim
-// in the bearer token (HMAC-SHA256 of tenant_id). When Key is empty the local
-// demo runs without tokens; never use empty Key outside local development.
-// Authenticator verifies tenant bearer tokens via HMAC-SHA256 of the tenant ID.
-type Authenticator struct {
-	Key []byte
-}
-
-// Sign returns the tenant.signature token used by local clients and tests.
-func (a Authenticator) Sign(tenantID string) string {
-	if len(a.Key) == 0 {
-		return ""
-	}
-	mac := hmac.New(sha256.New, a.Key)
-	mac.Write([]byte(tenantID))
-	return tenantID + "." + hex.EncodeToString(mac.Sum(nil))
-}
-
-// Verify checks that the bearer token matches the claimed tenant; empty key is local demo only.
-func (a Authenticator) Verify(tenantID, bearer string) error {
-	if len(a.Key) == 0 {
-		return nil
-	}
-	bearer = strings.TrimPrefix(bearer, "Bearer ")
-	expected := a.Sign(tenantID)
-	if expected == "" || !hmac.Equal([]byte(bearer), []byte(expected)) {
-		return status.Error(codes.PermissionDenied, "tenant claim mismatch")
-	}
-	return nil
-}
-
-func tenantFromContext(ctx context.Context) (string, error) {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return "", status.Error(codes.Unauthenticated, "missing metadata")
-	}
-	v := md.Get("x-tenant-id")
-	if len(v) == 0 || v[0] == "" {
-		return "", status.Error(codes.Unauthenticated, "missing x-tenant-id")
-	}
-	return v[0], nil
-}
-
-// UnaryInterceptor enforces x-tenant-id and bearer verification on every gRPC call.
-func (a Authenticator) UnaryInterceptor() func(context.Context, any, *grpc.UnaryServerInfo, grpc.UnaryHandler) (any, error) {
+// AuthInterceptor authenticates the tenant claim, enforces the per-tenant rate
+// limit and stores the verified tenant ID in the request context.
+func (s *Server) AuthInterceptor() func(context.Context, any, *grpc.UnaryServerInfo, grpc.UnaryHandler) (any, error) {
 	return func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		tenant, err := tenantFromContext(ctx)
+		md, ok := metadata.FromIncomingContext(ctx)
+		if !ok {
+			return nil, status.Error(codes.Unauthenticated, "missing metadata")
+		}
+		headerTenant := first(md.Get("x-tenant-id"))
+		id, err := s.Auth.Authenticate(headerTenant, first(md.Get("authorization")))
 		if err != nil {
 			return nil, err
 		}
-		md, _ := metadata.FromIncomingContext(ctx)
-		bearer := ""
-		if a := md.Get("authorization"); len(a) > 0 {
-			bearer = a[0]
-		}
-		if err := a.Verify(tenant, bearer); err != nil {
+		if err := s.Limiter.Allow(id); err != nil {
 			return nil, err
 		}
-		return handler(ctx, req)
+		return handler(tenant.WithID(ctx, id), req)
 	}
+}
+
+// RESTMiddleware applies the same authentication, rate limiting and tenant
+// context propagation to HTTP/JSON requests.
+func (s *Server) RESTMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, err := s.Auth.Authenticate(r.Header.Get("X-Tenant-ID"), r.Header.Get("Authorization"))
+		if err != nil {
+			writeHTTPError(w, err)
+			return
+		}
+		if err := s.Limiter.Allow(id); err != nil {
+			writeHTTPError(w, err)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(tenant.WithID(r.Context(), id)))
+	})
+}
+
+func first(values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	return values[0]
 }
 
 // Server implements all four generated gRPC service interfaces.
@@ -102,15 +82,14 @@ type Server struct {
 	Catalog    *catalog.Service
 	Campaign   *campaign.Service
 	Grant      *grant.Service
-	Auth       Authenticator
+	Auth       *security.Authenticator
+	Limiter    *security.Limiter
+	Audit      *security.AuditLogger
 }
 
 // SettleRound ingests a round and returns the decision trace or a replay.
 func (s *Server) SettleRound(ctx context.Context, req *boostersv1.SettleRoundRequest) (*boostersv1.SettleRoundResponse, error) {
-	if req.GetTenantId() == "" {
-		return nil, status.Error(codes.InvalidArgument, "tenant_id required")
-	}
-	if err := s.Auth.Verify(req.GetTenantId(), ""); err != nil {
+	if err := tenant.Require(ctx, req.GetTenantId()); err != nil {
 		return nil, err
 	}
 	occurredAt, err := parseTime(req.GetOccurredAt())
@@ -158,11 +137,16 @@ func (s *Server) SettleRound(ctx context.Context, req *boostersv1.SettleRoundReq
 		return nil, status.Error(codes.Internal, err.Error())
 	}
 	out.DecisionJson = string(b)
+	s.Audit.Record(ctx, "settle_round", req.GetTenantId(), "api-client",
+		req.GetRoundId(), "ok", res.Trace.TraceHash)
 	return out, nil
 }
 
 // GetDecisionTrace returns the stored trace hash and decision JSON for a round.
 func (s *Server) GetDecisionTrace(ctx context.Context, req *boostersv1.GetDecisionTraceRequest) (*boostersv1.GetDecisionTraceResponse, error) {
+	if err := tenant.Require(ctx, req.GetTenantId()); err != nil {
+		return nil, err
+	}
 	hash, decision, err := s.Settlement.GetDecisionTrace(ctx, req.GetTenantId(), req.GetRoundId())
 	if err != nil {
 		if errors.Is(err, storage.ErrTraceNotFound) {
@@ -175,6 +159,9 @@ func (s *Server) GetDecisionTrace(ctx context.Context, req *boostersv1.GetDecisi
 
 // PublishDefinition publishes a versioned booster definition from JSON.
 func (s *Server) PublishDefinition(ctx context.Context, req *boostersv1.PublishDefinitionRequest) (*boostersv1.PublishDefinitionResponse, error) {
+	if err := tenant.Require(ctx, req.GetTenantId()); err != nil {
+		return nil, err
+	}
 	var def domain.BoosterDefinition
 	if err := json.Unmarshal([]byte(req.GetDefinitionJson()), &def); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "definition_json: %v", err)
@@ -186,11 +173,15 @@ func (s *Server) PublishDefinition(ctx context.Context, req *boostersv1.PublishD
 	if err != nil {
 		return nil, toStatus(err)
 	}
+	s.Audit.Record(ctx, "publish_definition", req.GetTenantId(), "tenant-admin", published.ID, "ok", "")
 	return &boostersv1.PublishDefinitionResponse{DefinitionId: published.ID, Version: int32(published.Version)}, nil
 }
 
 // CreateCampaign creates and optionally activates a campaign from JSON.
 func (s *Server) CreateCampaign(ctx context.Context, req *boostersv1.CreateCampaignRequest) (*boostersv1.CreateCampaignResponse, error) {
+	if err := tenant.Require(ctx, req.GetTenantId()); err != nil {
+		return nil, err
+	}
 	var c domain.Campaign
 	if err := json.Unmarshal([]byte(req.GetCampaignJson()), &c); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "campaign_json: %v", err)
@@ -202,11 +193,15 @@ func (s *Server) CreateCampaign(ctx context.Context, req *boostersv1.CreateCampa
 	if err != nil {
 		return nil, toStatus(err)
 	}
+	s.Audit.Record(ctx, "create_campaign", req.GetTenantId(), "tenant-admin", created.ID, "ok", "")
 	return &boostersv1.CreateCampaignResponse{CampaignId: created.ID, Status: string(created.Status)}, nil
 }
 
 // ActivateGrant activates an idempotent player grant.
 func (s *Server) ActivateGrant(ctx context.Context, req *boostersv1.ActivateGrantRequest) (*boostersv1.ActivateGrantResponse, error) {
+	if err := tenant.Require(ctx, req.GetTenantId()); err != nil {
+		return nil, err
+	}
 	expiresAt, err := parseTime(req.GetExpiresAt())
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "expires_at: %v", err)
@@ -222,14 +217,19 @@ func (s *Server) ActivateGrant(ctx context.Context, req *boostersv1.ActivateGran
 	if err != nil {
 		return nil, toStatus(err)
 	}
+	s.Audit.Record(ctx, "activate_grant", req.GetTenantId(), "tenant-admin", g.ID, "ok", "")
 	return &boostersv1.ActivateGrantResponse{GrantId: g.ID, State: string(g.State)}, nil
 }
 
 // RevokeGrant revokes an active grant with a reason.
 func (s *Server) RevokeGrant(ctx context.Context, req *boostersv1.RevokeGrantRequest) (*boostersv1.RevokeGrantResponse, error) {
+	if err := tenant.Require(ctx, req.GetTenantId()); err != nil {
+		return nil, err
+	}
 	if err := s.Grant.Revoke(ctx, req.GetTenantId(), req.GetGrantId(), req.GetReason()); err != nil {
 		return nil, toStatus(err)
 	}
+	s.Audit.Record(ctx, "revoke_grant", req.GetTenantId(), "tenant-admin", req.GetGrantId(), "ok", "")
 	return &boostersv1.RevokeGrantResponse{State: string(domain.GrantRevoked)}, nil
 }
 
@@ -329,14 +329,18 @@ func writeHTTPError(w http.ResponseWriter, err error) {
 	}
 	code := http.StatusInternalServerError
 	switch st.Code() {
-	case codes.InvalidArgument, codes.Unauthenticated:
+	case codes.InvalidArgument:
 		code = http.StatusBadRequest
+	case codes.Unauthenticated:
+		code = http.StatusUnauthorized
 	case codes.PermissionDenied:
 		code = http.StatusForbidden
 	case codes.NotFound:
 		code = http.StatusNotFound
 	case codes.Aborted, codes.FailedPrecondition, codes.AlreadyExists:
 		code = http.StatusConflict
+	case codes.ResourceExhausted:
+		code = http.StatusTooManyRequests
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)

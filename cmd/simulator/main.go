@@ -21,9 +21,14 @@ func main() {
 	tenant := flag.String("tenant", "demo", "tenant id")
 	player := flag.String("player", "p1", "player id")
 	rounds := flag.Int("rounds", 10, "number of rounds")
+	token := flag.String("token", "", "optional bearer JWT for authenticated tenants")
 	flag.Parse()
 
 	client := &http.Client{Timeout: 5 * time.Second}
+	var post func(string, any) (*boostersv1.SettleRoundResponse, error)
+	post = func(path string, body any) (*boostersv1.SettleRoundResponse, error) {
+		return postWithToken(client, *addr+path, body, *tenant, *token)
+	}
 	ok, replayed, failed := 0, 0, 0
 	// Fixed timestamp makes repeated demo runs deterministic and idempotent.
 	now := "2026-12-23T12:00:00Z"
@@ -37,14 +42,14 @@ func main() {
 			TransactionId:  fmt.Sprintf("sim-tx-%s-%d", *tenant, i),
 			IdempotencyKey: fmt.Sprintf("sim-k-%s-%d", *tenant, i),
 		}
-		first, err := post(client, *addr+"/v1/settle-round", req)
+		first, err := post("/v1/settle-round", req)
 		if err != nil {
 			log.Printf("round %d: %v", i, err)
 			failed++
 			continue
 		}
 		// Identical duplicate callback (same idempotency key and transaction ID).
-		second, err := post(client, *addr+"/v1/settle-round", req)
+		second, err := post("/v1/settle-round", req)
 		if err != nil {
 			log.Printf("duplicate round %d: %v", i, err)
 			failed++
@@ -67,12 +72,21 @@ func main() {
 	}
 }
 
-func post(client *http.Client, url string, body any) (*boostersv1.SettleRoundResponse, error) {
+func postWithToken(client *http.Client, url string, body any, tenant, token string) (*boostersv1.SettleRoundResponse, error) {
 	b, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := client.Post(url, "application/json", bytes.NewReader(b))
+	httpReq, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("X-Tenant-ID", tenant)
+	if token != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := client.Do(httpReq)
 	if err != nil {
 		return nil, err
 	}

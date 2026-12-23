@@ -15,6 +15,7 @@ import (
 	"github.com/ysofologis/web3_boosters/internal/domain"
 	"github.com/ysofologis/web3_boosters/internal/ledger"
 	"github.com/ysofologis/web3_boosters/internal/outbox"
+	"github.com/ysofologis/web3_boosters/internal/security"
 	"github.com/ysofologis/web3_boosters/internal/storage"
 )
 
@@ -142,11 +143,16 @@ func (t *pgTx) InsertPostings(ctx context.Context, postings []ledger.Posting) er
 }
 
 func (t *pgTx) InsertOutboxEvent(ctx context.Context, ev outbox.Event) error {
+	redacted, err := security.DefaultRedactor().RedactEvent(ev)
+	if err != nil {
+		return err
+	}
 	const q = `INSERT INTO outbox_events (event_id, tenant_id, occurred_at, schema_version,
         aggregate_type, aggregate_id, event_type, payload)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`
-	_, err := t.tx.Exec(ctx, q, ev.EventID, ev.TenantID, ev.OccurredAt,
-		ev.SchemaVersion, ev.AggregateType, ev.AggregateID, ev.EventType, []byte(ev.Payload))
+	_, err = t.tx.Exec(ctx, q, redacted.EventID, redacted.TenantID, redacted.OccurredAt,
+		redacted.SchemaVersion, redacted.AggregateType, redacted.AggregateID,
+		redacted.EventType, []byte(redacted.Payload))
 	return err
 }
 
