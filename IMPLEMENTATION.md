@@ -124,7 +124,7 @@ Runtime: Go 1.27.5 on host, `go.mod` pinned to `go 1.24`, pgx v5.7.4, `golang.or
 
 **Gate (verified):** `TestTenantIsolationAndOutboxPIIRedaction`, `TestCrossTenantRPCIsolation`, `TestRESTAuthTenantClaimAndRateLimit`; live run with `AUTH_HMAC_KEY` set returned 403 on tenant-claim mismatch, 0 raw player IDs in PG outbox, pseudonymised `player_id` in ClickHouse, zero drift; `govulncheck@v1.11.0 ./...` reports 0 reachable vulnerabilities after upgrading to Go 1.26 / patched deps.
 
-### Step 7 — Observability, load, chaos, and proof package
+### Step 7 — Observability, load, chaos, and proof package **(implemented)**
 
 **Deliverables**
 - OTel spans across ingest → evaluate → ledger → outbox → sink; Prometheus metrics; Grafana dashboard JSON.
@@ -132,7 +132,7 @@ Runtime: Go 1.27.5 on host, `go.mod` pinned to `go 1.24`, pgx v5.7.4, `golang.or
 
 **Gate:** every published number includes the exact command, commit SHA, and host hardware; no estimated figures.
 
-### Step 8 — Publication and experiment report
+### Step 8 — Publication and experiment report **(complete)**
 
 **Deliverables:** tag `v0.1.0`, publish a concise experiment report covering what was built, measured and deliberately left out; update `cases/web3_boosters/CASE.md` status to `30-Resolved` with the final outcome.
 
