@@ -11,12 +11,13 @@ import (
 
 	"github.com/ysofologis/web3_boosters/internal/ledger"
 	"github.com/ysofologis/web3_boosters/internal/ledger/memory"
+	"github.com/ysofologis/web3_boosters/internal/storage"
 )
 
 func fixture() (*memory.Store, *ledger.Service) {
 	s := memory.New()
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
-	svc := ledger.NewService(s)
+	svc := ledger.NewService(storage.LedgerAdapter{Store: s})
 	svc.Now = func() time.Time { return now }
 	s.Seed(ledger.Account{ID: "t1:p1:REAL:EUR", TenantID: "t1", OwnerID: "p1",
 		Wallet: ledger.WalletReal, Currency: "EUR", Balance: 10000})

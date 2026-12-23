@@ -12,6 +12,7 @@ import (
 
 	"github.com/ysofologis/web3_boosters/internal/ledger"
 	"github.com/ysofologis/web3_boosters/internal/ledger/postgres"
+	"github.com/ysofologis/web3_boosters/internal/storage"
 )
 
 // Run with DATABASE_URL=postgres://boosters:boosters_dev_only@localhost:5439/boosters?sslmode=disable
@@ -42,7 +43,7 @@ func TestPostgresLedgerPostEndToEnd(t *testing.T) {
 		}
 	}
 
-	svc := ledger.NewService(store)
+	svc := ledger.NewService(storage.LedgerAdapter{Store: store})
 	tx := ledger.Transaction{
 		TenantID: tenant, TransactionID: "pg-tx-1", IdempotencyKey: "pg-k-1", RoundID: "pg-r-1",
 		Entries: []ledger.Entry{
