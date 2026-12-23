@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -416,6 +417,93 @@ func (t *pgTx) ListGrants(ctx context.Context, tenantID, playerID string) ([]dom
 		out = append(out, *g)
 	}
 	return out, rows.Err()
+}
+
+// --- accounts, traces and outbox relay (storage.Tx) ---
+
+func (t *pgTx) GetOrCreateAccount(ctx context.Context, tenantID, accountID, ownerID string,
+	wallet ledger.WalletClass, currency string) (*ledger.Account, error) {
+	const ins = `INSERT INTO accounts (id, tenant_id, owner_id, wallet_class, currency, balance_minor)
+        VALUES ($1,$2,$3,$4,$5,0) ON CONFLICT (id) DO NOTHING`
+	if _, err := t.tx.Exec(ctx, ins, accountID, tenantID, ownerID, string(wallet), currency); err != nil {
+		return nil, err
+	}
+	return t.GetAccountForUpdate(ctx, tenantID, accountID)
+}
+
+func (t *pgTx) InsertDecisionTrace(ctx context.Context, tenantID, roundID, catalogVersion,
+	traceHash string, decision []byte) error {
+	const q = `INSERT INTO decision_traces (tenant_id, round_id, catalog_version, trace_hash, decision_json)
+        VALUES ($1,$2,$3,$4,$5)
+        ON CONFLICT (tenant_id, round_id) DO NOTHING`
+	tag, err := t.tx.Exec(ctx, q, tenantID, roundID, catalogVersion, traceHash, decision)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		var existing string
+		if err := t.tx.QueryRow(ctx,
+			`SELECT trace_hash FROM decision_traces WHERE tenant_id=$1 AND round_id=$2`,
+			tenantID, roundID).Scan(&existing); err != nil {
+			return err
+		}
+		if existing != traceHash {
+			return fmt.Errorf("decision trace conflict for %s:%s", tenantID, roundID)
+		}
+	}
+	return nil
+}
+
+func (t *pgTx) GetDecisionTrace(ctx context.Context, tenantID, roundID string) (string, []byte, error) {
+	var hash string
+	var decision []byte
+	err := t.tx.QueryRow(ctx,
+		`SELECT trace_hash, decision_json FROM decision_traces WHERE tenant_id=$1 AND round_id=$2`,
+		tenantID, roundID).Scan(&hash, &decision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, storage.ErrTraceNotFound
+	}
+	return hash, decision, err
+}
+
+const selectOutbox = `SELECT event_id, tenant_id, occurred_at, schema_version,
+    aggregate_type, aggregate_id, event_type, payload FROM outbox_events`
+
+func scanOutbox(row pgx.Row) (outbox.Event, error) {
+	var ev outbox.Event
+	var payload []byte
+	err := row.Scan(&ev.EventID, &ev.TenantID, &ev.OccurredAt, &ev.SchemaVersion,
+		&ev.AggregateType, &ev.AggregateID, &ev.EventType, &payload)
+	if err != nil {
+		return outbox.Event{}, err
+	}
+	ev.Payload = payload
+	return ev, nil
+}
+
+func (t *pgTx) ListUnpublishedOutbox(ctx context.Context, limit int) ([]outbox.Event, error) {
+	rows, err := t.tx.Query(ctx, selectOutbox+
+		` WHERE published_at IS NULL ORDER BY occurred_at LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]outbox.Event, 0)
+	for rows.Next() {
+		ev, err := scanOutbox(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}
+
+func (t *pgTx) MarkOutboxPublished(ctx context.Context, eventID string, at time.Time) error {
+	_, err := t.tx.Exec(ctx,
+		`UPDATE outbox_events SET published_at=$2 WHERE event_id=$1 AND published_at IS NULL`,
+		eventID, at)
+	return err
 }
 
 var (

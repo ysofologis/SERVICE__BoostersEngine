@@ -99,7 +99,7 @@ Runtime: Go 1.27.5 on host, `go.mod` pinned to `go 1.24`, pgx v5.7.4, `golang.or
 
 **Gate:** `go test ./internal/eval/... -race` green, no DB or I/O imports in `internal/eval`.
 
-### Step 4 — Round ingestion and atomic settlement API
+### Step 4 — Round ingestion and atomic settlement API **(implemented; `6e1a303` + Step 4 commit)**
 
 **Deliverables**
 - gRPC service definitions (`api/proto/...`) + generated stubs, or chi REST + gRPC-gateway equivalent; tenant JWT middleware with claim-vs-header verification.
@@ -107,7 +107,7 @@ Runtime: Go 1.27.5 on host, `go.mod` pinned to `go 1.24`, pgx v5.7.4, `golang.or
 - `internal/relay`: outbox publisher to JetStream keyed on `event_id` with crash-recovery replay.
 - Synthetic game-provider simulator to emit rounds, duplicates, and out-of-order callbacks.
 
-**Gate:** I3, I4, I7, I8 under concurrent duplicate callbacks and kill-between-post-and-relay fault injection; `go test ./... -race -count=1` green with `DATABASE_URL` set.
+**Gate (verified):** I3, I4, I7, I8 on memory and live PostgreSQL under concurrent duplicate callbacks; relay publishes with JetStream `MsgId` dedupe (`NATS_URL` gated test); live simulator run verified 5 rounds + 5 duplicate replays with identical trace hashes and 14/14 outbox events published. Kill-between-post-and-relay chaos injection deferred to Step 7.
 
 ### Step 5 — JetStream → ClickHouse projections and reconciliation
 

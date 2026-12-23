@@ -10,6 +10,7 @@ Full functional specification and invariant list: `cases/web3_boosters/CASE.md` 
 - **Step 1 — ledger core:** integer minor-unit money (`internal/money`), double-entry validation, invariants I1/I2/I8 checks (`internal/ledger`), transactional outbox envelope (`internal/outbox`), in-memory transactional store for tests (`internal/ledger/memory`), PostgreSQL `FOR UPDATE` store + schema (`internal/ledger/postgres`, `deployments/postgres/001_init.sql`).
 - **Step 2 — catalog, campaigns, grants:** versioned immutable definitions (`internal/catalog`), budget-capped campaigns with targeting (`internal/campaign`), idempotent grant activation/revocation/expiry (`internal/grant`), shared domain types (`internal/domain`), unified `WithTx` boundary (`internal/storage`), schema `deployments/postgres/002_catalog.sql`.
 - **Step 3 — evaluation engine:** pure deterministic `eval.Evaluate` (`internal/eval`) for the five booster types, integer basis-point math, priority/stacking, eligibility, responsible-gambling pre-checks, cap clamping and SHA-256 decision traces; golden fixtures + 50-run shuffle determinism test.
+- **Step 4 — settlement API + outbox relay:** generated gRPC services (`api/proto/boosters/v1`, `gen/boosters/v1`), thin REST JSON adapter (`internal/api`), HMAC tenant authentication, atomic `SettleRound` (`internal/settlement`), `decision_traces` table (`003_settlement.sql`, `004_fix_postings_index.sql`), JetStream outbox relay (`internal/relay`) and synthetic provider simulator (`cmd/simulator`).
 
 ## Invariants under test
 
@@ -29,8 +30,10 @@ Full functional specification and invariant list: `cases/web3_boosters/CASE.md` 
 make up          # PostgreSQL :5439, NATS :4222/:8222, ClickHouse :8123, server :8080
 make test        # go test ./... -race -count=1 (unit + DB integration when DATABASE_URL is set)
 make build       # go build ./...
+go run ./cmd/simulator -tenant demo -player p1 -rounds 5   # emits rounds + duplicate replays
 curl localhost:8080/healthz
 curl localhost:8080/readyz
+# gRPC listens on :9090 (boosters.v1.SettlementService)
 ```
 
 ## Architecture
@@ -44,4 +47,4 @@ flowchart LR
     CH --> REC[Reconciliation worker] --> TX
 ```
 
-Next: Step 4 (round ingestion and atomic settlement API).
+Next: Step 5 (JetStream -> ClickHouse projections and reconciliation).

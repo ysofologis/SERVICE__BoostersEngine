@@ -5,13 +5,31 @@ package storage
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"github.com/ysofologis/web3_boosters/internal/domain"
 	"github.com/ysofologis/web3_boosters/internal/ledger"
+	"github.com/ysofologis/web3_boosters/internal/outbox"
 )
+
+var ErrTraceNotFound = errors.New("decision trace not found")
 
 type Tx interface {
 	ledger.Tx
+
+	// Accounts (auto-created on first settlement in sorted-ID order).
+	GetOrCreateAccount(ctx context.Context, tenantID, accountID, ownerID string,
+		wallet ledger.WalletClass, currency string) (*ledger.Account, error)
+
+	// Decision traces (audit).
+	InsertDecisionTrace(ctx context.Context, tenantID, roundID, catalogVersion,
+		traceHash string, decision []byte) error
+	GetDecisionTrace(ctx context.Context, tenantID, roundID string) (string, []byte, error)
+
+	// Outbox relay.
+	ListUnpublishedOutbox(ctx context.Context, limit int) ([]outbox.Event, error)
+	MarkOutboxPublished(ctx context.Context, eventID string, at time.Time) error
 
 	// Catalog (versioned, immutable once published).
 	UpsertDefinition(ctx context.Context, d domain.BoosterDefinition) error

@@ -1,56 +1,98 @@
-// Command server is the Step 0 bootstrap HTTP entrypoint. Domain services
-// (catalog, grants, evaluation, settlement) are wired in Steps 2-4.
+// Command server exposes the gRPC services, REST JSON adapter, health
+// endpoints and (when NATS_URL is set) the outbox relay.
 package main
 
 import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	boostersv1 "github.com/ysofologis/web3_boosters/gen/boosters/v1"
+	"github.com/ysofologis/web3_boosters/internal/api"
+	"github.com/ysofologis/web3_boosters/internal/campaign"
+	"github.com/ysofologis/web3_boosters/internal/catalog"
+	"github.com/ysofologis/web3_boosters/internal/grant"
+	"github.com/ysofologis/web3_boosters/internal/ledger/memory"
 	"github.com/ysofologis/web3_boosters/internal/ledger/postgres"
+	"github.com/ysofologis/web3_boosters/internal/relay"
+	"github.com/ysofologis/web3_boosters/internal/settlement"
+	"github.com/ysofologis/web3_boosters/internal/storage"
+	"google.golang.org/grpc"
 )
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	addr := env("LISTEN_ADDR", ":8080")
-	dbURL := os.Getenv("DATABASE_URL")
+	httpAddr := env("LISTEN_ADDR", ":8080")
+	grpcAddr := env("GRPC_ADDR", ":9090")
 
-	var store *postgres.Store
-	if dbURL != "" {
+	var store storage.Store
+	var pg *postgres.Store
+	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		var err error
-		store, err = postgres.New(ctx, dbURL)
+		pg, err = postgres.New(ctx, dbURL)
 		cancel()
 		if err != nil {
 			logger.Error("postgres unavailable", "error", err)
 			os.Exit(1)
 		}
-		defer store.Close()
+		store = pg
+		defer pg.Close()
+		logger.Info("storage=postgres")
+	} else {
+		store = memory.New()
+		logger.Info("storage=memory (ephemeral demo)")
 	}
 
+	svc := &api.Server{
+		Settlement: settlement.NewService(store),
+		Catalog:    catalog.NewService(store),
+		Campaign:   campaign.NewService(store),
+		Grant:      grant.NewService(store),
+		Auth:       api.Authenticator{Key: []byte(os.Getenv("AUTH_HMAC_KEY"))},
+	}
+
+	grpcServer := grpc.NewServer(grpc.UnaryInterceptor(svc.Auth.UnaryInterceptor()))
+	boostersv1.RegisterSettlementServiceServer(grpcServer, svc)
+	boostersv1.RegisterCatalogServiceServer(grpcServer, svc)
+	boostersv1.RegisterCampaignServiceServer(grpcServer, svc)
+	boostersv1.RegisterGrantServiceServer(grpcServer, svc)
+	lis, err := net.Listen("tcp", grpcAddr)
+	if err != nil {
+		logger.Error("grpc listen", "error", err)
+		os.Exit(1)
+	}
+	go func() {
+		logger.Info("grpc listening", "addr", grpcAddr)
+		if err := grpcServer.Serve(lis); err != nil {
+			logger.Error("grpc server", "error", err)
+		}
+	}()
+
 	mux := http.NewServeMux()
+	mux.Handle("/v1/", svc.RESTHandler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		if store != nil {
-			if err := store.Pool.Ping(r.Context()); err != nil {
+		if pg != nil {
+			if err := pg.Pool.Ping(r.Context()); err != nil {
 				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "db_unavailable"})
 				return
 			}
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
-
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	httpServer := &http.Server{Addr: httpAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
-		logger.Info("listening", "addr", addr)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		logger.Info("http listening", "addr", httpAddr)
+		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			logger.Error("http server", "error", err)
 			os.Exit(1)
 		}
@@ -58,10 +100,32 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if natsURL := os.Getenv("NATS_URL"); natsURL != "" {
+		pub, nc, err := relay.NewJetStreamPublisher(natsURL)
+		if err != nil {
+			logger.Error("nats connect", "error", err)
+			os.Exit(1)
+		}
+		defer nc.Close()
+		go func() {
+			interval := 200 * time.Millisecond
+			if v := os.Getenv("RELAY_INTERVAL"); v != "" {
+				if d, err := time.ParseDuration(v); err == nil {
+					interval = d
+				}
+			}
+			logger.Info("outbox relay started", "interval", interval.String())
+			if err := relay.New(store, pub).Run(ctx, interval); err != nil && ctx.Err() == nil {
+				logger.Error("outbox relay", "error", err)
+			}
+		}()
+	}
+
 	<-ctx.Done()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
+	grpcServer.GracefulStop()
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
 		logger.Error("shutdown", "error", err)
 	}
 }

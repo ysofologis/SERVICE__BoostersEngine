@@ -9,12 +9,19 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/ysofologis/web3_boosters/internal/domain"
 	"github.com/ysofologis/web3_boosters/internal/ledger"
 	"github.com/ysofologis/web3_boosters/internal/outbox"
 	"github.com/ysofologis/web3_boosters/internal/storage"
 )
+
+type decisionTrace struct {
+	catalogVersion string
+	traceHash      string
+	decision       []byte
+}
 
 type Store struct {
 	mu          sync.Mutex
@@ -27,6 +34,8 @@ type Store struct {
 	campaigns   map[string]domain.Campaign          // key: tenant\0id
 	grants      map[string]domain.BoosterGrant      // key: tenant\0id
 	activations map[string]string                   // key: tenant\0activation_key -> grant key
+	traces      map[string]decisionTrace            // key: tenant\0round_id
+	published   map[string]time.Time                // outbox event_id -> published_at
 }
 
 func New() *Store {
@@ -38,6 +47,8 @@ func New() *Store {
 		campaigns:   make(map[string]domain.Campaign),
 		grants:      make(map[string]domain.BoosterGrant),
 		activations: make(map[string]string),
+		traces:      make(map[string]decisionTrace),
+		published:   make(map[string]time.Time),
 	}
 }
 
@@ -71,6 +82,8 @@ func (s *Store) WithTx(_ context.Context, fn func(storage.Tx) error) error {
 		campaigns:   make(map[string]domain.Campaign),
 		grants:      make(map[string]domain.BoosterGrant),
 		activations: make(map[string]string),
+		traces:      make(map[string]decisionTrace),
+		published:   make(map[string]time.Time),
 	}
 	if err := fn(t); err != nil {
 		return err // staged changes discarded
@@ -95,6 +108,12 @@ func (s *Store) WithTx(_ context.Context, fn func(storage.Tx) error) error {
 	}
 	for k, v := range t.activations {
 		s.activations[k] = v
+	}
+	for k, v := range t.traces {
+		s.traces[k] = v
+	}
+	for k, v := range t.published {
+		s.published[k] = v
 	}
 	s.postings = append(s.postings, t.postings...)
 	s.events = append(s.events, t.events...)
@@ -171,6 +190,8 @@ type tx struct {
 	campaigns   map[string]domain.Campaign
 	grants      map[string]domain.BoosterGrant
 	activations map[string]string
+	traces      map[string]decisionTrace
+	published   map[string]time.Time
 }
 
 // --- ledger.Tx ---
@@ -293,15 +314,15 @@ func (t *tx) LatestDefinitionVersion(_ context.Context, tenantID, slug string) (
 }
 
 func (t *tx) ListDefinitions(_ context.Context, tenantID string) ([]domain.BoosterDefinition, error) {
-	seen := make(map[int]domain.BoosterDefinition)
+	seen := make(map[string]domain.BoosterDefinition)
 	for _, d := range t.store.definitions {
 		if d.TenantID == tenantID {
-			seen[d.Version] = d
+			seen[d.ID] = d
 		}
 	}
 	for _, d := range t.definitions {
 		if d.TenantID == tenantID {
-			seen[d.Version] = d
+			seen[d.ID] = d
 		}
 	}
 	out := make([]domain.BoosterDefinition, 0, len(seen))
@@ -479,6 +500,83 @@ func (t *tx) ListGrants(_ context.Context, tenantID, playerID string) ([]domain.
 		out = append(out, g)
 	}
 	return out, nil
+}
+
+// --- accounts, traces and outbox relay (storage.Tx) ---
+
+func (t *tx) GetOrCreateAccount(_ context.Context, tenantID, accountID, ownerID string,
+	wallet ledger.WalletClass, currency string) (*ledger.Account, error) {
+	k := key(tenantID, accountID)
+	if a, ok := t.accounts[k]; ok {
+		cp := a
+		return &cp, nil
+	}
+	if a, ok := t.store.accounts[k]; ok {
+		cp := a
+		t.accounts[k] = cp
+		return &cp, nil
+	}
+	a := ledger.Account{
+		ID: accountID, TenantID: tenantID, OwnerID: ownerID,
+		Wallet: wallet, Currency: currency, Balance: 0,
+	}
+	t.accounts[k] = a
+	return &a, nil
+}
+
+func (t *tx) InsertDecisionTrace(_ context.Context, tenantID, roundID, catalogVersion,
+	traceHash string, decision []byte) error {
+	k := key(tenantID, roundID)
+	if existing, ok := t.traces[k]; ok && existing.traceHash != traceHash {
+		return fmt.Errorf("decision trace conflict for %s", k)
+	}
+	if existing, ok := t.store.traces[k]; ok && existing.traceHash != traceHash {
+		return fmt.Errorf("decision trace conflict for %s", k)
+	}
+	t.traces[k] = decisionTrace{catalogVersion, traceHash, append([]byte(nil), decision...)}
+	return nil
+}
+
+func (t *tx) GetDecisionTrace(_ context.Context, tenantID, roundID string) (string, []byte, error) {
+	k := key(tenantID, roundID)
+	tr, ok := t.traces[k]
+	if !ok {
+		tr, ok = t.store.traces[k]
+	}
+	if !ok {
+		return "", nil, storage.ErrTraceNotFound
+	}
+	return tr.traceHash, append([]byte(nil), tr.decision...), nil
+}
+
+func (t *tx) ListUnpublishedOutbox(_ context.Context, limit int) ([]outbox.Event, error) {
+	seen := make(map[string]outbox.Event)
+	for _, ev := range t.store.events {
+		seen[ev.EventID] = ev
+	}
+	for _, ev := range t.events {
+		seen[ev.EventID] = ev
+	}
+	out := make([]outbox.Event, 0, len(seen))
+	for _, ev := range seen {
+		if _, ok := t.published[ev.EventID]; ok {
+			continue
+		}
+		if _, ok := t.store.published[ev.EventID]; ok {
+			continue
+		}
+		out = append(out, ev)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].OccurredAt.Before(out[j].OccurredAt) })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (t *tx) MarkOutboxPublished(_ context.Context, eventID string, at time.Time) error {
+	t.published[eventID] = at
+	return nil
 }
 
 var _ storage.Store = (*Store)(nil)

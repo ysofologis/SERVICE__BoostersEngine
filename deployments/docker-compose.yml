@@ -12,6 +12,8 @@ services:
     volumes:
       - ./postgres/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
       - ./postgres/002_catalog.sql:/docker-entrypoint-initdb.d/002_catalog.sql:ro
+      - ./postgres/003_settlement.sql:/docker-entrypoint-initdb.d/003_settlement.sql:ro
+      - ./postgres/004_fix_postings_index.sql:/docker-entrypoint-initdb.d/004_fix_postings_index.sql:ro
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U boosters -d boosters"]
@@ -53,8 +55,12 @@ services:
     environment:
       DATABASE_URL: postgres://boosters:boosters_dev_only@postgres:5432/boosters?sslmode=disable
       LISTEN_ADDR: ":8080"
+      GRPC_ADDR: ":9090"
+      NATS_URL: "nats://nats:4222"
+      RELAY_INTERVAL: "200ms"
     ports:
       - "8080:8080"
+      - "9090:9090"
     depends_on:
       postgres:
         condition: service_healthy
