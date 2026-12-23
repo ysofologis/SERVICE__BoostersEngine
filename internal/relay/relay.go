@@ -5,6 +5,7 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -43,7 +44,11 @@ func NewJetStreamPublisher(natsURL string) (*JetStreamPublisher, *nats.Conn, err
 // Publish sends the event payload with WithMsgID(event.EventID) for broker deduplication.
 func (p *JetStreamPublisher) Publish(ctx context.Context, ev outbox.Event) error {
 	subject := fmt.Sprintf("boosters.v1.%s.%s", ev.TenantID, ev.EventType)
-	_, err := p.JS.Publish(ctx, subject, ev.Payload, jetstream.WithMsgID(ev.EventID))
+	envelope, err := json.Marshal(ev)
+	if err != nil {
+		return err
+	}
+	_, err = p.JS.Publish(ctx, subject, envelope, jetstream.WithMsgID(ev.EventID))
 	return err
 }
 
@@ -105,9 +110,9 @@ func (r *Relay) Run(ctx context.Context, interval time.Duration) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		if _, err := r.RunOnce(ctx); err != nil {
-			return err
-		}
+		// Transient broker errors must not stop the relay permanently; retry
+		// on the next tick while the process is running.
+		_, _ = r.RunOnce(ctx)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

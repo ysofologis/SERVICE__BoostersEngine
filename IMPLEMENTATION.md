@@ -109,13 +109,13 @@ Runtime: Go 1.27.5 on host, `go.mod` pinned to `go 1.24`, pgx v5.7.4, `golang.or
 
 **Gate (verified):** I3, I4, I7, I8 on memory and live PostgreSQL under concurrent duplicate callbacks; relay publishes with JetStream `MsgId` dedupe (`NATS_URL` gated test); live simulator run verified 5 rounds + 5 duplicate replays with identical trace hashes and 14/14 outbox events published. Kill-between-post-and-relay chaos injection deferred to Step 7.
 
-### Step 5 — JetStream → ClickHouse projections and reconciliation
+### Step 5 — JetStream → ClickHouse projections and reconciliation **(implemented)**
 
 **Deliverables**
 - `internal/sink`: batched ClickHouse inserts with `event_id` dedupe; `deployments/clickhouse/001_init.sql` tables and materialized views from `SPECS.md §6`.
 - `internal/reconcile`: periodic PG-vs-CH aggregate comparison, `reconciliation_snapshots` rows, Prometheus drift metric.
 
-**Gate:** simulator emits a bounded round set; PG and CH totals agree with zero sustained drift after relay catches up.
+**Gate (verified):** live `demo5` run of 5 rounds + 5 duplicate replays gave `booster_reconciliation_drift_minor{tenant="demo5"} 0`, `count_drift 0`, `effective_rtp` stake=5000/returned=2300 and `campaign_burn` reserved=100000/grants=1; full unit + PG + ClickHouse + NATS suite green under `-race`.
 
 ### Step 6 — Multi-tenancy and application security
 

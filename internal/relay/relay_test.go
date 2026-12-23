@@ -94,15 +94,15 @@ func TestJetStreamPublisherDedupesByEventID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Remove the wildcard test stream left by earlier test versions.
-	_ = js.DeleteStream(context.Background(), "BOOSTERS_TEST")
-	tenant := "dedupe_" + strconv.FormatInt(time.Now().UnixNano(), 10)
-	stream := "BOOSTERS_" + tenant
-	if _, err := js.CreateStream(context.Background(), jetstream.StreamConfig{
-		Name: stream, Subjects: []string{"boosters.v1." + tenant + ".>"},
-	}); err != nil {
-		t.Fatal(err)
+	// Use (or create) the production BOOSTERS stream without deleting live state.
+	if _, err := js.Stream(context.Background(), "BOOSTERS"); err != nil {
+		if _, err := js.CreateStream(context.Background(), jetstream.StreamConfig{
+			Name: "BOOSTERS", Subjects: []string{"boosters.v1.>"},
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	tenant := "dedupe_" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	ev, err := outbox.New(tenant, "round.settled", "round", "r-dedupe",
 		map[string]string{"k": "v"}, time.Now().UTC())
 	if err != nil {
@@ -114,8 +114,10 @@ func TestJetStreamPublisherDedupesByEventID(t *testing.T) {
 	if err := pub.Publish(context.Background(), ev); err != nil {
 		t.Fatal(err)
 	}
-	cons, err := js.CreateOrUpdateConsumer(context.Background(), stream,
-		jetstream.ConsumerConfig{Durable: "DEDUPE_CHECK", AckPolicy: jetstream.AckExplicitPolicy})
+	cons, err := js.CreateConsumer(context.Background(), "BOOSTERS", jetstream.ConsumerConfig{
+		FilterSubject: "boosters.v1." + tenant + ".>",
+		AckPolicy:     jetstream.AckExplicitPolicy,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

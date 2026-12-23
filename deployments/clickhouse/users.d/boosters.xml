@@ -1,0 +1,11 @@
+<clickhouse>
+  <users>
+    <boosters>
+      <password>boosters_dev_only</password>
+      <networks><ip>::/0</ip></networks>
+      <profile>default</profile>
+      <quota>default</quota>
+      <access_management>1</access_management>
+    </boosters>
+  </users>
+</clickhouse>

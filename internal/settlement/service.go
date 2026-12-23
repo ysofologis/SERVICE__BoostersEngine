@@ -214,7 +214,8 @@ func (s *Service) SettleRound(ctx context.Context, in Input) (Result, error) {
 			}
 			ev, err := outbox.New(in.TenantID, "booster.applied", "grant", g.ID,
 				map[string]any{"grant_id": g.ID, "round_id": in.RoundID,
-					"adjustment_minor": ap.AdjustmentMinor}, now)
+					"definition_id": ap.DefinitionID, "campaign_id": g.CampaignID,
+					"wallet_class": string(ap.Wallet), "adjustment_minor": ap.AdjustmentMinor}, now)
 			if err != nil {
 				return err
 			}
@@ -338,7 +339,11 @@ func (s *Service) SettleRound(ctx context.Context, in Input) (Result, error) {
 		}
 		ev, err := outbox.New(in.TenantID, "round.settled", "round", in.RoundID,
 			map[string]any{"transaction_id": in.TransactionID, "round_id": in.RoundID,
-				"total_adjustment_minor": trace.TotalAdjustmentMinor, "trace_hash": trace.TraceHash}, now)
+				"player_id": in.PlayerID, "game_id": in.GameID, "currency": in.Currency,
+				"wallet_class": string(in.Wallet), "stake_minor": in.StakeMinor,
+				"payout_minor":           in.PayoutMinor,
+				"total_adjustment_minor": trace.TotalAdjustmentMinor,
+				"trace_hash":             trace.TraceHash, "catalog_version": catalogVersion}, now)
 		if err != nil {
 			return err
 		}

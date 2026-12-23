@@ -11,6 +11,7 @@ Full functional specification and invariant list: `cases/web3_boosters/CASE.md` 
 - **Step 2 — catalog, campaigns, grants:** versioned immutable definitions (`internal/catalog`), budget-capped campaigns with targeting (`internal/campaign`), idempotent grant activation/revocation/expiry (`internal/grant`), shared domain types (`internal/domain`), unified `WithTx` boundary (`internal/storage`), schema `deployments/postgres/002_catalog.sql`.
 - **Step 3 — evaluation engine:** pure deterministic `eval.Evaluate` (`internal/eval`) for the five booster types, integer basis-point math, priority/stacking, eligibility, responsible-gambling pre-checks, cap clamping and SHA-256 decision traces; golden fixtures + 50-run shuffle determinism test.
 - **Step 4 — settlement API + outbox relay:** generated gRPC services (`api/proto/boosters/v1`, `gen/boosters/v1`), thin REST JSON adapter (`internal/api`), HMAC tenant authentication, atomic `SettleRound` (`internal/settlement`), `decision_traces` table (`003_settlement.sql`, `004_fix_postings_index.sql`), JetStream outbox relay (`internal/relay`) and synthetic provider simulator (`cmd/simulator`).
+- **Step 5 — ClickHouse projections + reconciliation:** HTTP JSONEachRow writer (`internal/sink`), JetStream `BOOSTERS`/`CLICKHOUSE_SINK` consumer, `deployments/clickhouse/001_init.sql` (ReplacingMergeTree tables + `effective_rtp`, `campaign_burn`, `skip_reason_distribution` materialized views), PG-vs-CH drift checker and Prometheus gauges (`internal/reconcile`), `cmd/sink` service on `:8081`.
 
 ## Invariants under test
 
@@ -28,12 +29,15 @@ Full functional specification and invariant list: `cases/web3_boosters/CASE.md` 
 
 ```sh
 make up          # PostgreSQL :5439, NATS :4222/:8222, ClickHouse :8123, server :8080
-make test        # go test ./... -race -count=1 (unit + DB integration when DATABASE_URL is set)
+make test        # go test ./... -race -count=1
+# full suite:
+DATABASE_URL=... CLICKHOUSE_URL=... NATS_URL=... go test ./... -race -count=1
 make build       # go build ./...
 go run ./cmd/simulator -tenant demo -player p1 -rounds 5   # emits rounds + duplicate replays
 curl localhost:8080/healthz
 curl localhost:8080/readyz
 # gRPC listens on :9090 (boosters.v1.SettlementService)
+# sink exposes Prometheus drift gauges on :8081/metrics
 ```
 
 ## Architecture
@@ -47,4 +51,4 @@ flowchart LR
     CH --> REC[Reconciliation worker] --> TX
 ```
 
-Next: Step 5 (JetStream -> ClickHouse projections and reconciliation).
+Next: Step 6 (multi-tenancy hardening and application security).
