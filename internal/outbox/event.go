@@ -14,6 +14,7 @@ const CurrentSchemaVersion = 1
 
 var ErrInvalidEvent = errors.New("invalid outbox event")
 
+// Event is the versioned envelope persisted in the outbox and published to JetStream.
 type Event struct {
 	EventID       string          `json:"event_id"`
 	TenantID      string          `json:"tenant_id"`
@@ -50,6 +51,7 @@ func New(tenantID, eventType, aggregateType, aggregateID string, payload any, no
 	}, nil
 }
 
+// Validate checks that all envelope fields and the schema version are present.
 func (e Event) Validate() error {
 	if e.EventID == "" || e.TenantID == "" || e.EventType == "" ||
 		e.AggregateType == "" || e.AggregateID == "" || len(e.Payload) == 0 {

@@ -15,6 +15,7 @@ import (
 
 var ErrTraceNotFound = errors.New("decision trace not found")
 
+// Tx is the unified transaction boundary shared by ledger, catalog, campaign, grant and settlement services.
 type Tx interface {
 	ledger.Tx
 
@@ -52,16 +53,19 @@ type Tx interface {
 	ListGrants(ctx context.Context, tenantID, playerID string) ([]domain.BoosterGrant, error)
 }
 
+// Store opens a unified Tx for all domain writes.
 type Store interface {
 	WithTx(ctx context.Context, fn func(Tx) error) error
 }
 
 // LedgerAdapter lets ledger.Service use a unified Store without changing
 // ledger's narrower Tx interface.
+// LedgerAdapter adapts a unified Store to ledger.Store without changing ledger's Tx interface.
 type LedgerAdapter struct {
 	Store Store
 }
 
+// WithTx exposes the unified transaction as a ledger.Tx to ledger.Service.
 func (a LedgerAdapter) WithTx(ctx context.Context, fn func(ledger.Tx) error) error {
 	return a.Store.WithTx(ctx, func(tx Tx) error { return fn(tx) })
 }

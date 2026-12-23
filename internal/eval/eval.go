@@ -19,6 +19,7 @@ import (
 
 var ErrInvalidRound = errors.New("invalid round")
 
+// SkipReason is a machine-readable reason why a grant was not applied to a round.
 type SkipReason string
 
 const (
@@ -50,17 +51,20 @@ type Round struct {
 
 // RGContext carries deterministic responsible-gambling state as of the round.
 // A non-positive remaining-limit value means "no limit configured" (zero-value idiom).
+// RGContext carries deterministic responsible-gambling limits as of the round.
 type RGContext struct {
 	SelfExcluded          bool
 	RemainingDepositLimit int64
 	RemainingLossLimit    int64
 }
 
+// CatalogSnapshot binds a version hash to the definitions active for evaluation.
 type CatalogSnapshot struct {
 	Version     string
 	Definitions map[string]domain.BoosterDefinition // keyed by definition ID
 }
 
+// AppliedBooster records one grant's integer credit and destination wallet.
 type AppliedBooster struct {
 	GrantID           string
 	DefinitionID      string
@@ -69,11 +73,13 @@ type AppliedBooster struct {
 	Wallet            ledger.WalletClass
 }
 
+// SkippedGrant pairs a grant ID with its skip reason.
 type SkippedGrant struct {
 	GrantID string
 	Reason  SkipReason
 }
 
+// DecisionTrace is the immutable, hash-identifiable result of evaluating a round.
 type DecisionTrace struct {
 	TenantID             string
 	RoundID              string
@@ -114,7 +120,7 @@ func (g RGContext) blocks(r Round) bool {
 	return false
 }
 
-// Evaluate computes the complete, reproducible decision for a round.
+// Evaluate is a pure, deterministic function from a round, locked grants and catalog to a DecisionTrace.
 func Evaluate(r Round, grants []domain.BoosterGrant, catalog CatalogSnapshot, rg RGContext) (DecisionTrace, error) {
 	if err := r.validate(); err != nil {
 		return DecisionTrace{}, err

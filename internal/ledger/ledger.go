@@ -22,6 +22,7 @@ var (
 	ErrVersionConflict     = errors.New("account version conflict")
 )
 
+// WalletClass separates withdrawable REAL funds from BONUS funds.
 type WalletClass string
 
 const (
@@ -29,8 +30,10 @@ const (
 	WalletBonus WalletClass = "BONUS"
 )
 
+// Valid reports whether the wallet class is REAL or BONUS.
 func (w WalletClass) Valid() bool { return w == WalletReal || w == WalletBonus }
 
+// EntryReason classifies a posting for accounting and cash-out rules.
 type EntryReason string
 
 const (
@@ -42,6 +45,7 @@ const (
 	ReasonWithdrawal    EntryReason = "WITHDRAWAL"
 )
 
+// Valid reports whether the reason is one of the six ledger reasons.
 func (r EntryReason) Valid() bool {
 	switch r {
 	case ReasonRoundStake, ReasonRoundPayout, ReasonBoosterCost,
@@ -90,6 +94,7 @@ type Posting struct {
 
 // Transaction is the input to Service.Post. RequestHash binds the exact
 // entries to the idempotency key (invariant I3).
+// Transaction is a balanced set of entries with an idempotency key and business transaction ID.
 type Transaction struct {
 	TenantID       string
 	TransactionID  string
@@ -115,6 +120,7 @@ type Result struct {
 	PostingIDs    []string
 }
 
+// ValidateTransaction enforces identifiers, single currency, non-zero entries, withdrawal rules and balance.
 func ValidateTransaction(tx Transaction) error {
 	if tx.TenantID == "" || tx.TransactionID == "" || tx.IdempotencyKey == "" {
 		return fmt.Errorf("%w: tenant, transaction and idempotency identifiers are required", ErrInvalidTransaction)

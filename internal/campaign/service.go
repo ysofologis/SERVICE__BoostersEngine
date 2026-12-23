@@ -12,11 +12,13 @@ import (
 	"github.com/ysofologis/web3_boosters/internal/storage"
 )
 
+// Service manages campaign creation, activation and atomic budget reservation.
 type Service struct {
 	Store storage.Store
 	Now   func() time.Time
 }
 
+// NewService creates a campaign Service over a unified Store.
 func NewService(store storage.Store) *Service {
 	return &Service{Store: store, Now: time.Now}
 }
@@ -61,6 +63,7 @@ func (s *Service) Create(ctx context.Context, input domain.Campaign, activate bo
 	return created, err
 }
 
+// Activate moves an in-window DRAFT campaign to ACTIVE under a row lock.
 func (s *Service) Activate(ctx context.Context, tenantID, id string) (domain.Campaign, error) {
 	var updated domain.Campaign
 	err := s.Store.WithTx(ctx, func(tx storage.Tx) error {
@@ -95,6 +98,7 @@ func (s *Service) Activate(ctx context.Context, tenantID, id string) (domain.Cam
 
 // Reserve consumes campaign budget under FOR UPDATE (invariant I7). It is
 // called at grant activation for the grant's full liability cap.
+// Reserve consumes campaign budget under FOR UPDATE and emits exhaustion once (I7).
 func (s *Service) Reserve(ctx context.Context, tenantID, id string, amount int64) error {
 	now := s.now()
 	return s.Store.WithTx(ctx, func(tx storage.Tx) error {
@@ -134,6 +138,7 @@ func (s *Service) Reserve(ctx context.Context, tenantID, id string, amount int64
 	})
 }
 
+// Get locks and returns a campaign for a tenant.
 func (s *Service) Get(ctx context.Context, tenantID, id string) (*domain.Campaign, error) {
 	var out *domain.Campaign
 	err := s.Store.WithTx(ctx, func(tx storage.Tx) error {
@@ -144,6 +149,7 @@ func (s *Service) Get(ctx context.Context, tenantID, id string) (*domain.Campaig
 	return out, err
 }
 
+// List returns all campaigns for a tenant.
 func (s *Service) List(ctx context.Context, tenantID string) ([]domain.Campaign, error) {
 	var out []domain.Campaign
 	err := s.Store.WithTx(ctx, func(tx storage.Tx) error {

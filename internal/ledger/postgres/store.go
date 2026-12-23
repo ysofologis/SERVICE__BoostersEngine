@@ -18,10 +18,12 @@ import (
 	"github.com/ysofologis/web3_boosters/internal/storage"
 )
 
+// Store implements storage.Store on PostgreSQL with row locking and optimistic version checks.
 type Store struct {
 	Pool *pgxpool.Pool
 }
 
+// New opens a pgxpool and verifies connectivity.
 func New(ctx context.Context, databaseURL string) (*Store, error) {
 	pool, err := pgxpool.New(ctx, databaseURL)
 	if err != nil {
@@ -34,8 +36,10 @@ func New(ctx context.Context, databaseURL string) (*Store, error) {
 	return &Store{Pool: pool}, nil
 }
 
+// Close releases the underlying connection pool.
 func (s *Store) Close() { s.Pool.Close() }
 
+// WithTx runs fn inside one database transaction and commits on success.
 func (s *Store) WithTx(ctx context.Context, fn func(storage.Tx) error) error {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {

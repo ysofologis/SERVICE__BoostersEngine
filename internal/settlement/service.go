@@ -23,6 +23,7 @@ import (
 
 var ErrInvalidSettlement = errors.New("invalid settlement request")
 
+// Input combines a round, currency, idempotency identifiers and responsible-gambling context.
 type Input struct {
 	eval.Round
 	Currency       string
@@ -31,6 +32,7 @@ type Input struct {
 	RG             eval.RGContext
 }
 
+// Result reports the committed or replayed transaction and its decision trace.
 type Result struct {
 	TransactionID string
 	Trace         eval.DecisionTrace
@@ -38,11 +40,13 @@ type Result struct {
 	PostingIDs    []string
 }
 
+// Service settles rounds atomically across grants, balances, postings, traces and outbox.
 type Service struct {
 	Store storage.Store
 	Now   func() time.Time
 }
 
+// NewService creates a settlement Service over a unified Store.
 func NewService(store storage.Store) *Service {
 	return &Service{Store: store, Now: time.Now}
 }
@@ -94,6 +98,7 @@ func accountIDs(in Input) accountsFor {
 	}
 }
 
+// SettleRound locks accounts and grants in sorted order, evaluates, posts and traces in one transaction.
 func (s *Service) SettleRound(ctx context.Context, in Input) (Result, error) {
 	if err := in.validate(); err != nil {
 		return Result{}, err
@@ -364,6 +369,7 @@ func (s *Service) SettleRound(ctx context.Context, in Input) (Result, error) {
 	return result, err
 }
 
+// GetDecisionTrace retrieves the stored hash and JSON decision for a round.
 func (s *Service) GetDecisionTrace(ctx context.Context, tenantID, roundID string) (string, []byte, error) {
 	var hash string
 	var decision []byte

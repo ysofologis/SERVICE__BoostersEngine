@@ -14,16 +14,19 @@ import (
 	"github.com/ysofologis/web3_boosters/internal/storage"
 )
 
+// Publisher emits a committed outbox event to a broker.
 type Publisher interface {
 	Publish(ctx context.Context, ev outbox.Event) error
 }
 
 // JetStreamPublisher publishes on subject boosters.v1.<tenant>.<event_type>,
 // keyed on event_id for broker-level deduplication.
+// JetStreamPublisher publishes events on tenant-scoped subjects with event_id dedupe.
 type JetStreamPublisher struct {
 	JS jetstream.JetStream
 }
 
+// NewJetStreamPublisher connects to NATS and constructs a JetStream publisher.
 func NewJetStreamPublisher(natsURL string) (*JetStreamPublisher, *nats.Conn, error) {
 	nc, err := nats.Connect(natsURL)
 	if err != nil {
@@ -37,12 +40,14 @@ func NewJetStreamPublisher(natsURL string) (*JetStreamPublisher, *nats.Conn, err
 	return &JetStreamPublisher{JS: js}, nc, nil
 }
 
+// Publish sends the event payload with WithMsgID(event.EventID) for broker deduplication.
 func (p *JetStreamPublisher) Publish(ctx context.Context, ev outbox.Event) error {
 	subject := fmt.Sprintf("boosters.v1.%s.%s", ev.TenantID, ev.EventType)
 	_, err := p.JS.Publish(ctx, subject, ev.Payload, jetstream.WithMsgID(ev.EventID))
 	return err
 }
 
+// Relay polls unpublished outbox events, publishes them and marks them published.
 type Relay struct {
 	Store     storage.Store
 	Publisher Publisher
@@ -50,6 +55,7 @@ type Relay struct {
 	Now       func() time.Time
 }
 
+// New creates a Relay with a default batch size of 100.
 func New(store storage.Store, publisher Publisher) *Relay {
 	return &Relay{Store: store, Publisher: publisher, BatchSize: 100, Now: time.Now}
 }
@@ -63,6 +69,7 @@ func (r *Relay) now() time.Time {
 
 // RunOnce publishes at most BatchSize unpublished events and marks each as
 // published. A crash between publish and mark republishes with the same MsgID.
+// RunOnce publishes at most BatchSize pending events; replay after a crash is safe.
 func (r *Relay) RunOnce(ctx context.Context) (int, error) {
 	limit := r.BatchSize
 	if limit <= 0 {
@@ -93,6 +100,7 @@ func (r *Relay) RunOnce(ctx context.Context) (int, error) {
 	return published, nil
 }
 
+// Run polls RunOnce on a ticker until the context is cancelled.
 func (r *Relay) Run(ctx context.Context, interval time.Duration) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()

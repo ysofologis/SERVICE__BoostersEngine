@@ -13,11 +13,13 @@ import (
 	"github.com/ysofologis/web3_boosters/internal/storage"
 )
 
+// Service activates, revokes and expires player booster grants.
 type Service struct {
 	Store storage.Store
 	Now   func() time.Time
 }
 
+// NewService creates a grant Service over a unified Store.
 func NewService(store storage.Store) *Service {
 	return &Service{Store: store, Now: time.Now}
 }
@@ -29,6 +31,7 @@ func (s *Service) now() time.Time {
 	return time.Now().UTC()
 }
 
+// ActivateRequest carries the player, campaign, bound definition and cap for a grant activation.
 type ActivateRequest struct {
 	TenantID      string
 	Player        domain.Player
@@ -53,6 +56,7 @@ func (r ActivateRequest) validate(now time.Time) error {
 
 // Activate is idempotent on (tenant_id, activation_key) and reserves the
 // grant's full liability cap against the campaign budget in the same transaction.
+// Activate is idempotent on activation key and reserves the grant cap against campaign budget.
 func (s *Service) Activate(ctx context.Context, req ActivateRequest) (domain.BoosterGrant, error) {
 	now := s.now()
 	if err := req.validate(now); err != nil {
@@ -166,6 +170,7 @@ func (s *Service) Activate(ctx context.Context, req ActivateRequest) (domain.Boo
 	return out, err
 }
 
+// Revoke transitions an active grant to REVOKED with a reason and emits an outbox event.
 func (s *Service) Revoke(ctx context.Context, tenantID, grantID, reason string) error {
 	now := s.now()
 	return s.Store.WithTx(ctx, func(tx storage.Tx) error {
@@ -187,6 +192,7 @@ func (s *Service) Revoke(ctx context.Context, tenantID, grantID, reason string) 
 	})
 }
 
+// Expire transitions an expired active grant to EXPIRED and emits an outbox event.
 func (s *Service) Expire(ctx context.Context, tenantID, grantID string) error {
 	now := s.now()
 	return s.Store.WithTx(ctx, func(tx storage.Tx) error {
@@ -211,6 +217,7 @@ func (s *Service) Expire(ctx context.Context, tenantID, grantID string) error {
 	})
 }
 
+// List returns tenant-scoped grants, optionally filtered by player.
 func (s *Service) List(ctx context.Context, tenantID, playerID string) ([]domain.BoosterGrant, error) {
 	var out []domain.BoosterGrant
 	err := s.Store.WithTx(ctx, func(tx storage.Tx) error {

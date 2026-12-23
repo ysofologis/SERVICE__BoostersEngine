@@ -32,10 +32,12 @@ import (
 // Authenticator verifies that the x-tenant-id header matches the tenant claim
 // in the bearer token (HMAC-SHA256 of tenant_id). When Key is empty the local
 // demo runs without tokens; never use empty Key outside local development.
+// Authenticator verifies tenant bearer tokens via HMAC-SHA256 of the tenant ID.
 type Authenticator struct {
 	Key []byte
 }
 
+// Sign returns the tenant.signature token used by local clients and tests.
 func (a Authenticator) Sign(tenantID string) string {
 	if len(a.Key) == 0 {
 		return ""
@@ -45,6 +47,7 @@ func (a Authenticator) Sign(tenantID string) string {
 	return tenantID + "." + hex.EncodeToString(mac.Sum(nil))
 }
 
+// Verify checks that the bearer token matches the claimed tenant; empty key is local demo only.
 func (a Authenticator) Verify(tenantID, bearer string) error {
 	if len(a.Key) == 0 {
 		return nil
@@ -69,6 +72,7 @@ func tenantFromContext(ctx context.Context) (string, error) {
 	return v[0], nil
 }
 
+// UnaryInterceptor enforces x-tenant-id and bearer verification on every gRPC call.
 func (a Authenticator) UnaryInterceptor() func(context.Context, any, *grpc.UnaryServerInfo, grpc.UnaryHandler) (any, error) {
 	return func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		tenant, err := tenantFromContext(ctx)
@@ -101,6 +105,7 @@ type Server struct {
 	Auth       Authenticator
 }
 
+// SettleRound ingests a round and returns the decision trace or a replay.
 func (s *Server) SettleRound(ctx context.Context, req *boostersv1.SettleRoundRequest) (*boostersv1.SettleRoundResponse, error) {
 	if req.GetTenantId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "tenant_id required")
@@ -156,6 +161,7 @@ func (s *Server) SettleRound(ctx context.Context, req *boostersv1.SettleRoundReq
 	return out, nil
 }
 
+// GetDecisionTrace returns the stored trace hash and decision JSON for a round.
 func (s *Server) GetDecisionTrace(ctx context.Context, req *boostersv1.GetDecisionTraceRequest) (*boostersv1.GetDecisionTraceResponse, error) {
 	hash, decision, err := s.Settlement.GetDecisionTrace(ctx, req.GetTenantId(), req.GetRoundId())
 	if err != nil {
@@ -167,6 +173,7 @@ func (s *Server) GetDecisionTrace(ctx context.Context, req *boostersv1.GetDecisi
 	return &boostersv1.GetDecisionTraceResponse{TraceHash: hash, DecisionJson: string(decision)}, nil
 }
 
+// PublishDefinition publishes a versioned booster definition from JSON.
 func (s *Server) PublishDefinition(ctx context.Context, req *boostersv1.PublishDefinitionRequest) (*boostersv1.PublishDefinitionResponse, error) {
 	var def domain.BoosterDefinition
 	if err := json.Unmarshal([]byte(req.GetDefinitionJson()), &def); err != nil {
@@ -182,6 +189,7 @@ func (s *Server) PublishDefinition(ctx context.Context, req *boostersv1.PublishD
 	return &boostersv1.PublishDefinitionResponse{DefinitionId: published.ID, Version: int32(published.Version)}, nil
 }
 
+// CreateCampaign creates and optionally activates a campaign from JSON.
 func (s *Server) CreateCampaign(ctx context.Context, req *boostersv1.CreateCampaignRequest) (*boostersv1.CreateCampaignResponse, error) {
 	var c domain.Campaign
 	if err := json.Unmarshal([]byte(req.GetCampaignJson()), &c); err != nil {
@@ -197,6 +205,7 @@ func (s *Server) CreateCampaign(ctx context.Context, req *boostersv1.CreateCampa
 	return &boostersv1.CreateCampaignResponse{CampaignId: created.ID, Status: string(created.Status)}, nil
 }
 
+// ActivateGrant activates an idempotent player grant.
 func (s *Server) ActivateGrant(ctx context.Context, req *boostersv1.ActivateGrantRequest) (*boostersv1.ActivateGrantResponse, error) {
 	expiresAt, err := parseTime(req.GetExpiresAt())
 	if err != nil {
@@ -216,6 +225,7 @@ func (s *Server) ActivateGrant(ctx context.Context, req *boostersv1.ActivateGran
 	return &boostersv1.ActivateGrantResponse{GrantId: g.ID, State: string(g.State)}, nil
 }
 
+// RevokeGrant revokes an active grant with a reason.
 func (s *Server) RevokeGrant(ctx context.Context, req *boostersv1.RevokeGrantRequest) (*boostersv1.RevokeGrantResponse, error) {
 	if err := s.Grant.Revoke(ctx, req.GetTenantId(), req.GetGrantId(), req.GetReason()); err != nil {
 		return nil, toStatus(err)
@@ -223,7 +233,7 @@ func (s *Server) RevokeGrant(ctx context.Context, req *boostersv1.RevokeGrantReq
 	return &boostersv1.RevokeGrantResponse{State: string(domain.GrantRevoked)}, nil
 }
 
-// RESTHandler wraps the same gRPC server implementation for curl/k6 clients.
+// RESTHandler returns an HTTP mux mapping JSON endpoints onto the same service implementations.
 func (s *Server) RESTHandler() http.Handler {
 	mux := http.NewServeMux()
 	write := func(w http.ResponseWriter, code int, body any) {

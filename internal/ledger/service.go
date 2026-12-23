@@ -15,6 +15,7 @@ import (
 
 // Tx is the unit of atomicity: postings, account updates, idempotency record
 // and outbox event are written together or not at all.
+// Tx is the atomic persistence boundary for accounts, postings, idempotency and outbox events.
 type Tx interface {
 	GetAccountForUpdate(ctx context.Context, tenantID, accountID string) (*Account, error)
 	UpdateAccount(ctx context.Context, acc *Account) error
@@ -25,15 +26,18 @@ type Tx interface {
 	InsertOutboxEvent(ctx context.Context, ev outbox.Event) error
 }
 
+// Store opens a Tx for one atomic unit of work.
 type Store interface {
 	WithTx(ctx context.Context, fn func(Tx) error) error
 }
 
+// Service applies balanced ledger transactions with idempotency and outbox commit.
 type Service struct {
 	Store Store
 	Now   func() time.Time
 }
 
+// NewService creates a ledger Service over the given Store.
 func NewService(store Store) *Service {
 	return &Service{Store: store, Now: time.Now}
 }
@@ -48,6 +52,7 @@ func (s *Service) now() time.Time {
 // Post atomically validates, evaluates solvency, applies balanced entries,
 // and writes the outbox event. Calling again with the same idempotency key and
 // identical request is a safe replay (I3); a differing request is rejected.
+// Post validates, locks accounts in sorted order, re-checks idempotency and commits postings plus outbox atomically.
 func (s *Service) Post(ctx context.Context, tx Transaction) (Result, error) {
 	if err := ValidateTransaction(tx); err != nil {
 		return Result{}, err

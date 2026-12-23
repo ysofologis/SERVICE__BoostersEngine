@@ -23,6 +23,7 @@ type decisionTrace struct {
 	decision       []byte
 }
 
+// Store is an in-memory transactional implementation of storage.Store for fast invariant tests.
 type Store struct {
 	mu          sync.Mutex
 	accounts    map[string]ledger.Account
@@ -38,6 +39,7 @@ type Store struct {
 	published   map[string]time.Time                // outbox event_id -> published_at
 }
 
+// New creates an empty in-memory Store.
 func New() *Store {
 	return &Store{
 		accounts:    make(map[string]ledger.Account),
@@ -63,12 +65,14 @@ func key(parts ...string) string {
 	return out
 }
 
+// Seed inserts an account directly for test setup.
 func (s *Store) Seed(acc ledger.Account) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.accounts[key(acc.TenantID, acc.ID)] = acc
 }
 
+// WithTx serialises transactions under one mutex and discards staged writes on error.
 func (s *Store) WithTx(_ context.Context, fn func(storage.Tx) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -121,6 +125,7 @@ func (s *Store) WithTx(_ context.Context, fn func(storage.Tx) error) error {
 }
 
 // Snapshot accessors are safe to inspect after concurrent calls.
+// Accounts returns a race-safe snapshot of all accounts.
 func (s *Store) Accounts() []ledger.Account {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -131,18 +136,21 @@ func (s *Store) Accounts() []ledger.Account {
 	return out
 }
 
+// Postings returns a race-safe snapshot of all postings.
 func (s *Store) Postings() []ledger.Posting {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]ledger.Posting(nil), s.postings...)
 }
 
+// Events returns a race-safe snapshot of all outbox events.
 func (s *Store) Events() []outbox.Event {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]outbox.Event(nil), s.events...)
 }
 
+// Definitions returns all definitions sorted by slug and version.
 func (s *Store) Definitions() []domain.BoosterDefinition {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -159,6 +167,7 @@ func (s *Store) Definitions() []domain.BoosterDefinition {
 	return out
 }
 
+// Campaigns returns a snapshot of all campaigns.
 func (s *Store) Campaigns() []domain.Campaign {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -169,6 +178,7 @@ func (s *Store) Campaigns() []domain.Campaign {
 	return out
 }
 
+// Grants returns a snapshot of all grants.
 func (s *Store) Grants() []domain.BoosterGrant {
 	s.mu.Lock()
 	defer s.mu.Unlock()

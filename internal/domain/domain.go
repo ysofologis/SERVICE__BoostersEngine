@@ -21,6 +21,7 @@ var (
 	ErrActivationConflict = errors.New("activation key reused with different request")
 )
 
+// BoosterType enumerates the five supported promotional mechanics.
 type BoosterType string
 
 const (
@@ -31,6 +32,7 @@ const (
 	TypeWagerRebate   BoosterType = "WAGER_REBATE"
 )
 
+// Valid reports whether the booster type is supported.
 func (t BoosterType) Valid() bool {
 	switch t {
 	case TypeWinMultiplier, TypeCashback, TypeFreeSpins, TypePointsBoost, TypeWagerRebate:
@@ -40,6 +42,7 @@ func (t BoosterType) Valid() bool {
 	}
 }
 
+// DefinitionStatus tracks publication of a catalog version.
 type DefinitionStatus string
 
 const (
@@ -66,6 +69,7 @@ type Eligibility struct {
 	VIPMin      int      `json:"vip_min,omitempty"`       // 0 = all tiers
 }
 
+// BoosterDefinition is an immutable, versioned catalog entry.
 type BoosterDefinition struct {
 	ID            string           `json:"id"`
 	TenantID      string           `json:"tenant_id"`
@@ -81,6 +85,7 @@ type BoosterDefinition struct {
 	CreatedAt     time.Time        `json:"created_at"`
 }
 
+// Validate checks identifiers, integer parameters and type-specific parameter rules.
 func (d BoosterDefinition) Validate() error {
 	if d.TenantID == "" || d.Slug == "" || d.Version < 1 || !d.Type.Valid() {
 		return fmt.Errorf("%w: tenant, slug, version>=1 and type required", ErrInvalidDefinition)
@@ -126,6 +131,7 @@ func (d BoosterDefinition) DeterministicID() string {
 	return fmt.Sprintf("%s:def:%s:v%d", d.TenantID, d.Slug, d.Version)
 }
 
+// Player is a tenant-scoped actor identified by an external player ID.
 type Player struct {
 	TenantID         string `json:"tenant_id"`
 	ExternalPlayerID string `json:"external_player_id"`
@@ -133,6 +139,7 @@ type Player struct {
 	Country          string `json:"country"`
 }
 
+// Targeting selects campaigns by VIP tier and country.
 type Targeting struct {
 	VIPMin    int      `json:"vip_min,omitempty"`
 	VIPMax    int      `json:"vip_max,omitempty"` // 0 = any
@@ -140,6 +147,7 @@ type Targeting struct {
 	GameGroup string   `json:"game_group,omitempty"`
 }
 
+// Matches reports whether the player satisfies campaign targeting rules.
 func (p Player) Matches(t Targeting) error {
 	if p.VIPTier < t.VIPMin {
 		return fmt.Errorf("%w: VIP tier below minimum", ErrNotEligible)
@@ -162,6 +170,7 @@ func (p Player) Matches(t Targeting) error {
 	return nil
 }
 
+// CampaignStatus tracks the lifecycle of a budget-capped campaign.
 type CampaignStatus string
 
 const (
@@ -172,6 +181,7 @@ const (
 	CampaignCanceled        CampaignStatus = "CANCELED"
 )
 
+// Campaign packages definitions, targeting, time window and a maximum minor-unit budget.
 type Campaign struct {
 	ID            string         `json:"id"`
 	TenantID      string         `json:"tenant_id"`
@@ -187,6 +197,7 @@ type Campaign struct {
 	CreatedAt     time.Time      `json:"created_at"`
 }
 
+// Validate checks budget, time window and definition references.
 func (c Campaign) Validate() error {
 	if c.TenantID == "" || c.Name == "" || c.BudgetMinor <= 0 || c.SpentMinor < 0 ||
 		c.SpentMinor > c.BudgetMinor || !c.EndsAt.After(c.StartsAt) || len(c.DefinitionIDs) == 0 {
@@ -218,6 +229,7 @@ func (c *Campaign) Reserve(amount int64, now time.Time) error {
 	return nil
 }
 
+// GrantState tracks the lifecycle of a player's booster grant.
 type GrantState string
 
 const (
@@ -229,6 +241,7 @@ const (
 	GrantRevoked   GrantState = "REVOKED"
 )
 
+// Valid reports whether the grant state is recognised.
 func (s GrantState) Valid() bool {
 	switch s {
 	case GrantPending, GrantActive, GrantExhausted, GrantExpired, GrantCanceled, GrantRevoked:
@@ -238,6 +251,7 @@ func (s GrantState) Valid() bool {
 	}
 }
 
+// CanTransitionGrant permits transitions from PENDING/ACTIVE only; terminal states are final.
 func CanTransitionGrant(from, to GrantState) bool {
 	if from == to {
 		return false
@@ -252,6 +266,7 @@ func CanTransitionGrant(from, to GrantState) bool {
 	}
 }
 
+// BoosterGrant is a player-owned instance of a definition version with caps and rounds.
 type BoosterGrant struct {
 	ID                string     `json:"id"`
 	TenantID          string     `json:"tenant_id"`
@@ -271,6 +286,7 @@ type BoosterGrant struct {
 	ActivatedAt       time.Time  `json:"activated_at"`
 }
 
+// Validate checks identifiers, state and cap/round consistency.
 func (g BoosterGrant) Validate() error {
 	if g.ID == "" || g.TenantID == "" || g.PlayerID == "" || g.DefinitionID == "" ||
 		g.CampaignID == "" || g.ActivationKey == "" || !g.State.Valid() {
@@ -282,6 +298,7 @@ func (g BoosterGrant) Validate() error {
 	return nil
 }
 
+// Transition applies a legal grant state change with an optional reason.
 func (g *BoosterGrant) Transition(to GrantState, reason string) error {
 	if !CanTransitionGrant(g.State, to) {
 		return fmt.Errorf("%w: %s -> %s", ErrIllegalTransition, g.State, to)

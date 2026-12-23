@@ -13,11 +13,13 @@ import (
 
 var ErrVersionMismatch = errors.New("definition version must be latest+1")
 
+// Service publishes and retires immutable, versioned booster definitions.
 type Service struct {
 	Store storage.Store
 	Now   func() time.Time
 }
 
+// NewService creates a catalog Service over a unified Store.
 func NewService(store storage.Store) *Service {
 	return &Service{Store: store, Now: time.Now}
 }
@@ -31,6 +33,7 @@ func (s *Service) now() time.Time {
 
 // Publish creates a new immutable version of a definition. Omit Version to
 // auto-assign latest+1; an explicit Version must equal latest+1.
+// Publish appends a new immutable definition version and emits an outbox event.
 func (s *Service) Publish(ctx context.Context, input domain.BoosterDefinition) (domain.BoosterDefinition, error) {
 	var published domain.BoosterDefinition
 	now := s.now()
@@ -67,6 +70,7 @@ func (s *Service) Publish(ctx context.Context, input domain.BoosterDefinition) (
 	return published, err
 }
 
+// Retire marks a published definition as retired and emits an outbox event.
 func (s *Service) Retire(ctx context.Context, tenantID, id string) error {
 	now := s.now()
 	return s.Store.WithTx(ctx, func(tx storage.Tx) error {
@@ -82,6 +86,7 @@ func (s *Service) Retire(ctx context.Context, tenantID, id string) error {
 	})
 }
 
+// Get fetches one definition version for a tenant.
 func (s *Service) Get(ctx context.Context, tenantID, slug string, version int) (*domain.BoosterDefinition, error) {
 	var out *domain.BoosterDefinition
 	err := s.Store.WithTx(ctx, func(tx storage.Tx) error {
@@ -92,6 +97,7 @@ func (s *Service) Get(ctx context.Context, tenantID, slug string, version int) (
 	return out, err
 }
 
+// List returns all definition versions for a tenant.
 func (s *Service) List(ctx context.Context, tenantID string) ([]domain.BoosterDefinition, error) {
 	var out []domain.BoosterDefinition
 	err := s.Store.WithTx(ctx, func(tx storage.Tx) error {
