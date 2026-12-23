@@ -9,6 +9,7 @@ Full functional specification and invariant list: `cases/web3_boosters/CASE.md` 
 - **Step 0 — bootstrap:** Go module, Dockerfile, Docker Compose (PostgreSQL, NATS with JetStream, ClickHouse, server health endpoint), Makefile.
 - **Step 1 — ledger core:** integer minor-unit money (`internal/money`), double-entry validation, invariants I1/I2/I8 checks (`internal/ledger`), transactional outbox envelope (`internal/outbox`), in-memory transactional store for tests (`internal/ledger/memory`), PostgreSQL `FOR UPDATE` store + schema (`internal/ledger/postgres`, `deployments/postgres/001_init.sql`).
 - **Step 2 — catalog, campaigns, grants:** versioned immutable definitions (`internal/catalog`), budget-capped campaigns with targeting (`internal/campaign`), idempotent grant activation/revocation/expiry (`internal/grant`), shared domain types (`internal/domain`), unified `WithTx` boundary (`internal/storage`), schema `deployments/postgres/002_catalog.sql`.
+- **Step 3 — evaluation engine:** pure deterministic `eval.Evaluate` (`internal/eval`) for the five booster types, integer basis-point math, priority/stacking, eligibility, responsible-gambling pre-checks, cap clamping and SHA-256 decision traces; golden fixtures + 50-run shuffle determinism test.
 
 ## Invariants under test
 
@@ -43,4 +44,4 @@ flowchart LR
     CH --> REC[Reconciliation worker] --> TX
 ```
 
-Next: Step 3 (deterministic evaluation engine).
+Next: Step 4 (round ingestion and atomic settlement API).

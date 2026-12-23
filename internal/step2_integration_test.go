@@ -88,18 +88,20 @@ func TestPostgresStep2BudgetContention(t *testing.T) {
 	if err != nil || len(list) != 5 {
 		t.Fatalf("grants=%d err=%v, want 5", len(list), err)
 	}
-	// Idempotent activation of an existing key against PostgreSQL.
+	// Idempotent replay of an actually-created grant against PostgreSQL,
+	// even after the campaign budget is exhausted.
+	chosen := list[0]
 	req := grant.ActivateRequest{
-		TenantID: tenant, Player: domain.Player{TenantID: tenant, ExternalPlayerID: "p0"},
-		CampaignID: c.ID, DefinitionID: def.ID, ActivationKey: "pg-act-0",
-		Rounds: 1, CapMinor: 100, ExpiresAt: testNow.Add(time.Hour),
+		TenantID: tenant, Player: domain.Player{TenantID: tenant, ExternalPlayerID: chosen.PlayerID},
+		CampaignID: c.ID, DefinitionID: def.ID, ActivationKey: chosen.ActivationKey,
+		Rounds: chosen.RemainingRounds, CapMinor: chosen.CapMinor, ExpiresAt: chosen.ExpiresAt,
 	}
 	replay, err := gs.Activate(ctx, req)
-	if err != nil || replay.ActivationKey != "pg-act-0" || replay.CapMinor != 100 {
+	if err != nil || replay.ID != chosen.ID {
 		t.Fatalf("replay on PG: %+v, %v", replay, err)
 	}
 	conflict := req
-	conflict.CapMinor = 200
+	conflict.CapMinor = chosen.CapMinor + 100
 	if _, err := gs.Activate(ctx, conflict); !errors.Is(err, domain.ErrActivationConflict) {
 		t.Fatalf("expected ErrActivationConflict on PG, got %v", err)
 	}
