@@ -128,13 +128,13 @@ Runtime: Go 1.27.5 on host, `go.mod` pinned to `go 1.24`, pgx v5.7.4, `golang.or
 
 **Deliverables**
 - OTel spans across ingest → evaluate → ledger → outbox → sink; Prometheus metrics; Grafana dashboard JSON.
-- k6 load scenario against the simulator; chaos/fault-injection report; ADRs; Mermaid architecture diagram; 2–3 page technical writeup mapping each JD requirement to a file and test.
+- k6 load scenario against the simulator; chaos/fault-injection report; ADRs; Mermaid architecture diagram; 2–3 page technical writeup mapping each experiment requirement to a file and test.
 
 **Gate:** every published number includes the exact command, commit SHA, and host hardware; no estimated figures.
 
-### Step 8 — Publication and CV evidence
+### Step 8 — Publication and experiment report
 
-**Deliverables:** tag `v0.1.0`, link `SERVICE__BoostersEngine` in the Block Labs and Playson CV evidence rows only for committed, green work; update `cases/web3_boosters/CASE.md` status to `30-Resolved` with the final outcome.
+**Deliverables:** tag `v0.1.0`, publish a concise experiment report covering what was built, measured and deliberately left out; update `cases/web3_boosters/CASE.md` status to `30-Resolved` with the final outcome.
 
 ## 5. Local workflow
 

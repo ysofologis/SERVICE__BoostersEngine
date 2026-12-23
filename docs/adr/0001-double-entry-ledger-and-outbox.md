@@ -4,7 +4,7 @@
 
 ## Context
 
-Boosters change player-facing balances (booster purchase, win multiplier payout, cashback, free-spin winnings). The Block Labs JD requires "explicit correctness guarantees for balances", and Playson requires promotional backend performance and ClickHouse analytics. ClickHouse is optimised for high-throughput aggregation, not for transactional updates under contention.
+Boosters change player-facing balances (booster purchase, win multiplier payout, cashback, free-spin winnings). In an iGaming settlement engine, correctness guarantees for balances and promotional performance are both non-negotiable. ClickHouse is optimised for high-throughput aggregation, not for transactional updates under contention.
 
 ## Decision
 

@@ -2,12 +2,14 @@
 
 ## 1. Product purpose
 
-`SERVICE__BoostersEngine` (local workspace `web3_boosters`) is a portfolio-grade **multi-tenant promotional ("Boosters") backend for iGaming platforms**, with real-time ClickHouse analytics over player-activity events.
+`SERVICE__BoostersEngine` (local workspace `web3_boosters`) is an **R&D experiment for entering the web3/iGaming world**: a multi-tenant promotional ("Boosters") backend with real-time ClickHouse analytics over player-activity events.
 
-It exists to demonstrate production-grade engineering for the exact problem domain of the operator's target roles:
+The experiment explores the engineering problems that define this domain, in a controlled play-money environment:
 
-- **Playson — Senior Backend Engineer (Boosters):** backend systems for promotional features, performance/scalability, ClickHouse, gambling domain, application security.
-- **Block Labs — Senior/Staff Backend Engineer (Go):** high-volume multi-tenant player platforms, explicit correctness guarantees for balances and player-facing decisions, player-activity streams, rules/decisioning systems, event-driven messaging, white-label APIs.
+- Promotional mechanics (boosters, campaigns, grants, caps, stacking) and their effect on player balances.
+- Exact balance conservation and exactly-once settlement under duplicate provider callbacks and concurrent load.
+- High-volume, multi-tenant player-activity streams feeding a columnar analytical projection.
+- Deterministic decisioning, auditability, responsible-gambling rules and application security.
 
 The product is **platform infrastructure, not a casino game**. Its value is provable correctness of money movement and promotion decisions under concurrency, faults, and multi-tenant isolation.
 
@@ -27,7 +29,7 @@ The product is **platform infrastructure, not a casino game**. Its value is prov
 |---|---|---|
 | G1 | Every promotion decision is deterministic and auditable | Regulated iGaming requires explaining *why* a player won, lost, or was denied a bonus |
 | G2 | Money correctness is never delegated to the analytics store | Balances must remain exact under duplicate callbacks, crashes, and concurrent bets |
-| G3 | One deployment can serve multiple white-label operators | Block Labs and Playson both operate multi-tenant / white-label platforms |
+| G3 | One deployment can serve multiple isolated operators | Multi-tenancy is a structural property of iGaming platforms, not an afterthought |
 | G4 | Promotions cannot exceed their approved budget or a player's grant cap | Uncapped boosters are a direct financial loss for an operator |
 | G5 | Responsible-gambling limits are enforced before a booster is applied | A promotion must never bypass a player's protection limits |
 | G6 | Operators get near-real-time visibility into RTP, booster uplift, bonus liability and campaign burn | Promotional performance is measured continuously, not in batch reports |
@@ -78,9 +80,9 @@ The product is **platform infrastructure, not a casino game**. Its value is prov
 | BR-11 | Outbox events are never lost on crash | An event describing a committed state change is written in the same transaction and published by a recoverable relay |
 | BR-12 | Full demo reproducibility | All published benchmark and test claims trace to a command, commit, and hardware in the repository |
 
-## 7. Portfolio success criteria
+## 7. Experiment success criteria
 
-A hiring manager reviewing the repository should be able to verify, without taking the operator's word for it:
+A reviewer of the repository should be able to verify, without taking any claim on trust:
 
 1. Invariant tests for conservation, solvency, idempotency, caps, tenant isolation, and outbox commit (`go test ./... -race -count=1`).
 2. A real PostgreSQL integration test exercising `FOR UPDATE`, unique constraints, and concurrent duplicate callbacks.

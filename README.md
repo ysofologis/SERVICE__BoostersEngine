@@ -1,6 +1,6 @@
 # web3_boosters — multi-tenant iGaming Promo/Boosters engine (in progress)
 
-Portfolio project proving Go + distributed-backend correctness for web3/iGaming promotional platforms (Playson Boosters / Block Labs multi-tenant player platforms). Play-money / synthetic provider simulator only; no Solidity, no real-money endpoint.
+R&D experiment for entering the web3/iGaming world: a play-money sandbox for exploring multi-tenant promotional mechanics, exactly-once settlement, event-driven analytics and application security in Go. Synthetic provider simulator only; no Solidity, no real-money endpoint.
 
 Full functional specification and invariant list: `cases/web3_boosters/CASE.md` in the `nanobot-1` workspace.
 
